@@ -25,8 +25,10 @@ Intended flow:
 
 1. The user sends the bot a song name or a link (YouTube / Spotify).
 2. The bot resolves the track identity (artist + title).
-3. If the input is ambiguous, the bot **shows options** for the user to pick from.
-4. It searches for and downloads the best available audio on YouTube (`yt-dlp`).
+3. A **YouTube link** skips straight to download — the link already names the
+   exact video. For a song name or a Spotify link, the bot searches YouTube and
+   **shows options** for the user to pick from.
+4. It downloads the audio from YouTube (`yt-dlp`).
 5. It converts the audio to **MP3 320 kbps** (`ffmpeg`).
 6. It fetches metadata and cover art (MusicBrainz, Cover Art Archive, Deezer).
 7. It writes ID3 tags and embeds the cover art (`mutagen`).
@@ -75,7 +77,7 @@ suite is deterministic and runs offline.
 | `tests/test_keyboards.py` | Candidate buttons and callback data parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
-| `tests/test_handlers.py` | Commands, search, result selection, job dispatch, authorization, and the error handler. |
+| `tests/test_handlers.py` | Commands, search, the YouTube-link fast path, result selection, job dispatch, authorization, and the error handler. |
 
 ```bash
 pip install -r requirements-dev.txt
