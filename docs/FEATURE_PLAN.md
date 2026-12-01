@@ -22,8 +22,8 @@ The remaining ideas are tracked in the "Future Improvements" section of the
 
 ## Proposed implementation order
 
-0. **Bug — inverted artist/title** — corrects a typed "Title - Artist" split
-   before the metadata lookup. *(implemented)*
+0. **Bugs — input resolution** — inverted "Title - Artist" input and scheme-less
+   links, both corrected before the metadata lookup. *(implemented)*
 1. **#2 Job queue + progress** — touches the delivery path: bounds concurrency,
    serializes per user and reports staged progress. *(implemented)*
 2. **#1 Caching** — self-contained, immediately reduces latency and API pressure.
@@ -83,6 +83,34 @@ comparison, both-source lookup and error tolerance); extended
 `tests/test_pipeline.py` (step order, re-identification, uncertain fallback,
 link inputs skipped) and `tests/test_metadata.py` (Deezer artist priority,
 rejecting substring-only artist matches).
+
+---
+
+## Bug — scheme-less YouTube/Spotify links treated as text
+
+> **Status:** implemented (branch `bug-metadata-fix`).
+
+**Goal.** A pasted link without a scheme, e.g. `youtube.com/watch?v=...` or
+`youtu.be/...`, must be recognised as a link and resolved with its real metadata,
+not searched for as a literal text query.
+
+**Root cause.** [`YOUTUBE_URL_RE`](../app/core/resolver.py#L23) and
+[`SPOTIFY_URL_RE`](../app/core/resolver.py#L29) required an explicit `https://`
+scheme, so a bare host fell through to `Source.TEXT`. The bot then searched
+YouTube for the URL string itself, matched the wrong video, and produced no usable
+metadata or filename.
+
+**Design.**
+
+- Both URL regexes make the scheme optional (`(?:https?://)?`).
+- [`resolve_input`](../app/core/resolver.py#L70) passes a recognised link through
+  `_absolute_url`, which prepends `https://` when the scheme is missing (yt-dlp and
+  requests need an absolute URL).
+
+**Config (new).** None.
+
+**Tests.** `tests/test_resolver.py` — detection without a scheme for YouTube and
+Spotify, plus scheme normalisation on dispatch.
 
 ---
 
