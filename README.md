@@ -23,7 +23,8 @@ If you are a rights holder and want content or the project taken down, please op
 
 Intended flow:
 
-1. The user sends the bot a song name or a link (YouTube / Spotify).
+1. The user sends the bot a song name or a link (YouTube / Spotify; the `https://`
+   scheme is optional, so `youtube.com/watch?v=...` works too).
 2. The bot resolves the track identity (artist + title). If the typed order looks
    inverted ("Title - Artist"), it is corrected against MusicBrainz and Deezer
    before the metadata lookup.

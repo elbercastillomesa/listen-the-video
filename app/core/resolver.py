@@ -21,15 +21,18 @@ from app.core.models import Source, Track
 logger = logging.getLogger(__name__)
 
 YOUTUBE_URL_RE = re.compile(
-    r"^https?://(?:www\.|m\.)?"
+    r"^(?:https?://)?(?:www\.|m\.)?"
     r"(?:youtube\.com/(?:watch\?v=|shorts/|embed/)|youtu\.be/)",
     re.IGNORECASE,
 )
 
 SPOTIFY_URL_RE = re.compile(
-    r"^https?://open\.spotify\.com/(?:intl-[a-z-]+/)?(?:track|album|playlist)/",
+    r"^(?:https?://)?open\.spotify\.com/(?:intl-[a-z-]+/)?(?:track|album|playlist)/",
     re.IGNORECASE,
 )
+
+# Matches an explicit scheme so a bare "youtube.com/..." can be made absolute.
+_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 # Noise commonly appended to YouTube titles, e.g. "(Official Video)" or "[HD]".
 # Keywords are matched as whole words so that bracketed text such as
@@ -70,10 +73,19 @@ def resolve_input(text: str) -> Track:
     source = detect_source(text)
 
     if source is Source.YOUTUBE:
-        return resolve_youtube(text)
+        return resolve_youtube(_absolute_url(text))
     if source is Source.SPOTIFY:
-        return resolve_spotify(text)
+        return resolve_spotify(_absolute_url(text))
     return resolve_text(text)
+
+
+def _absolute_url(url: str) -> str:
+    """Give a URL an explicit scheme.
+
+    Users (and Telegram) often paste a bare "youtube.com/..." or "youtu.be/..."
+    link, but yt-dlp and requests need an absolute URL.
+    """
+    return url if _SCHEME_RE.match(url) else f"https://{url}"
 
 
 def resolve_text(text: str) -> Track:
