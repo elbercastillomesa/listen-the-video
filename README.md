@@ -124,10 +124,16 @@ Ideas not yet scheduled. The ones under active planning live in
 
 ### Multi-user and scale
 
-- **Multi-user support**: an allow-list of Telegram user ids (`ALLOWED_USER_IDS`,
-  with the legacy single-id `ALLOWED_USER_ID` still read and merged) plus a
+- **Multi-user support**: an allow-list by Telegram user id (`ALLOWED_USER_IDS`,
+  with the legacy single-id `ALLOWED_USER_ID` still read and merged) or by
+  username (`ALLOWED_USERNAMES`, case-insensitive, leading `@` optional), plus a
   per-user sliding-window rate limit on builds (`RATE_LIMIT_MAX_JOBS` per
-  `RATE_LIMIT_WINDOW_SECONDS`). *(implemented)*
+  `RATE_LIMIT_WINDOW_SECONDS`). Users without a public username can only be
+  allowed by id; `/id` shows both. *(implemented)*
+- **Handle binding and request/approval onboarding**: bind a username to its
+  numeric id on first use so a later rename never locks anyone out, and let
+  unknown users request access for the owner to approve — so nobody has to look
+  up ids by hand.
 - **Per-user dashboard**: a per-user view of their own built tracks, usage and
   remaining rate-limit headroom, surfaced through an inline `/me` (or a small
   web page) backed by the persistent library below.

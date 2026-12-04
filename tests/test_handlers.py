@@ -135,6 +135,58 @@ class TestIsAuthorized:
 
         assert handlers._is_authorized(update, settings) is False
 
+    def test_allows_user_by_username(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_usernames=frozenset({"alice"}))
+        update = MagicMock()
+        update.effective_user.id = 1
+        update.effective_user.username = "@Alice"
+
+        assert handlers._is_authorized(update, settings) is True
+
+    def test_blocks_unlisted_username(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_usernames=frozenset({"alice"}))
+        update = MagicMock()
+        update.effective_user.id = 1
+        update.effective_user.username = "bob"
+
+        assert handlers._is_authorized(update, settings) is False
+
+    def test_blocks_user_without_username(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_usernames=frozenset({"alice"}))
+        update = MagicMock()
+        update.effective_user.id = 1
+        update.effective_user.username = None
+
+        assert handlers._is_authorized(update, settings) is False
+
+    def test_username_list_alone_restricts(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(
+            allowed_user_ids=None, allowed_usernames=frozenset({"alice"})
+        )
+        update = MagicMock()
+        update.effective_user.id = 1
+        update.effective_user.username = "bob"
+
+        assert handlers._is_authorized(update, settings) is False
+
+    def test_allows_by_id_when_username_is_missing(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_user_ids=frozenset({7}))
+        update = MagicMock()
+        update.effective_user.id = 7
+        update.effective_user.username = None
+
+        assert handlers._is_authorized(update, settings) is True
+
 
 class TestCommands:
     def test_start_sends_welcome(
@@ -169,13 +221,24 @@ class TestCommands:
 
         update.message.reply_text.assert_awaited_once_with(handlers.HELP_TEXT)
 
-    def test_id_sends_user_id(self) -> None:
+    def test_id_sends_user_id_and_username(self) -> None:
         update = _make_update(user_id=42)
+        update.effective_user.username = "alice"
 
         asyncio.run(handlers.id_command(update, MagicMock()))
 
         (message,) = update.message.reply_text.await_args.args
         assert "42" in message
+        assert "@alice" in message
+
+    def test_id_reports_missing_username(self) -> None:
+        update = _make_update(user_id=42)
+        update.effective_user.username = None
+
+        asyncio.run(handlers.id_command(update, MagicMock()))
+
+        (message,) = update.message.reply_text.await_args.args
+        assert "(none set)" in message
 
     def test_id_ignores_missing_user(self) -> None:
         update = _make_update(user_id=None)

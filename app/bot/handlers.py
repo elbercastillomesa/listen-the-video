@@ -50,11 +50,14 @@ HELP_TEXT = (
     "Commands:\n"
     "/start - show the welcome message\n"
     "/help - show this help\n"
-    "/id - show your Telegram user id\n\n"
+    "/id - show your Telegram id and username\n\n"
     "Note: the public Telegram Bot API caps uploads at 50 MB."
 )
 
-PRIVATE_BOT_TEXT = "Sorry, this bot is private."
+PRIVATE_BOT_TEXT = (
+    "Sorry, this bot is private. Send /id to see your Telegram id and "
+    "username, then ask the owner to add you."
+)
 RESOLVE_FAILED_TEXT = (
     "I could not resolve that input. Try a song name or a YouTube/Spotify link."
 )
@@ -73,13 +76,22 @@ RATE_LIMITED_TEXT = (
 def _is_authorized(update: Update, settings: Settings) -> bool:
     """Return True if the sender is allowed to use the bot.
 
-    When no allow-list is configured, the bot is open to anyone.
+    Access is granted when no allow-list is configured (both the id and username
+    lists empty), or when the sender's id or username is listed. Users without a
+    public username can only be allowed by id.
     """
-    if settings.allowed_user_ids is None:
+    if settings.allowed_user_ids is None and settings.allowed_usernames is None:
         return True
 
     user = update.effective_user
-    return user is not None and user.id in settings.allowed_user_ids
+    if user is None:
+        return False
+
+    if settings.allowed_user_ids and user.id in settings.allowed_user_ids:
+        return True
+
+    username = (user.username or "").lstrip("@").lower()
+    return bool(settings.allowed_usernames) and username in settings.allowed_usernames
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -101,12 +113,18 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle the /id command, useful to configure ALLOWED_USER_IDS."""
+    """Handle the /id command, useful to configure ALLOWED_USER_IDS/ALLOWED_USERNAMES.
+
+    Deliberately not gated so an unknown user can discover what to send the owner.
+    """
     user = update.effective_user
     if user is None:
         return
 
-    await update.message.reply_text(f"Your Telegram user id is: {user.id}")
+    username = f"@{user.username}" if user.username else "(none set)"
+    await update.message.reply_text(
+        f"Your Telegram id: {user.id}\nYour username: {username}"
+    )
 
 
 def _format_candidates_prompt(track: Track, candidates: list[Candidate]) -> str:
