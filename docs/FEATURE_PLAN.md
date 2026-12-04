@@ -30,6 +30,8 @@ The remaining ideas are tracked in the "Future Improvements" section of the
 3. **#4 Selection state + `/cancel`** — bot-layer only, builds on #2.
 4. **#6 Richer tags** and **#7 Filename scheme** — output quality, independent.
 5. **#12 Health/status** — deferred; see the metric assessment in its section.
+6. **YouTube-link fast path** — bot-layer only; a YouTube link builds directly
+   instead of showing the picker. *(implemented)*
 
 ---
 
@@ -390,6 +392,38 @@ persist a small append-only record instead. Metrics are deferred for now.
 
 **Tests.** `tests/test_handlers.py` (`/status` formatting, authorization);
 `tests/test_healthcheck.py` (success/failure exit codes with `getMe` mocked).
+
+---
+
+## Feature — YouTube-link fast path
+
+> **Status:** implemented (branch `youtube-link-fast-path`).
+
+**Goal.** When the input is a YouTube link, build the MP3 from that exact video
+instead of searching YouTube and asking the user to pick a match. Previously the
+link was resolved only for its title/artist and then discarded: the picker showed
+search results, so the linked video could be replaced by a different one.
+
+**Design.**
+
+- [`resolve_youtube`](../app/core/resolver.py) already fills
+  [`Track.source`](../app/core/models.py) (`Source.YOUTUBE`) and `source_url`.
+- [`handle_message`](../app/bot/handlers.py) short-circuits when
+  `track.source is Source.YOUTUBE and track.source_url`: it builds a
+  [`Candidate`](../app/core/models.py) straight from the link and hands it to the
+  job runner, skipping `build_query`/`search` and the inline keyboard.
+- The search-and-pick flow is unchanged for plain text and Spotify links, which
+  still need YouTube search to locate the audio.
+- A YouTube track without a `source_url` (defensive) falls back to the normal
+  search flow.
+
+**Trade-off.** A failed direct build surfaces the existing `BUILD_FAILED_TEXT`;
+there is no automatic fall back to the picker in this iteration — the linked
+video is treated as the user's explicit choice.
+
+**Tests.** `tests/test_handlers.py`: a YouTube link builds directly and never
+calls `search`; a Spotify link and a plain name still search and offer
+candidates; a YouTube track without a URL falls back to search.
 
 ---
 
