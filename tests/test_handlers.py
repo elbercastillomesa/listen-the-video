@@ -287,6 +287,78 @@ class TestHandleMessage:
 
         update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
 
+    def test_youtube_link_builds_directly_without_searching(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        track = Track(
+            title="Instant Crush",
+            artist="Daft Punk",
+            source=Source.YOUTUBE,
+            source_url="https://www.youtube.com/watch?v=u1",
+        )
+        runner = _make_runner()
+        context = _make_context()
+        context.bot_data[jobs.BOT_DATA_KEY] = runner
+        search = MagicMock()
+        monkeypatch.setattr(handlers, "resolve_input", lambda text: track)
+        monkeypatch.setattr(handlers, "search", search)
+        update = _make_update(text="https://www.youtube.com/watch?v=u1")
+
+        asyncio.run(handlers.handle_message(update, context))
+
+        search.assert_not_called()
+        update.message.reply_text.assert_awaited_once_with(handlers.PREPARING_TEXT)
+        (user_id, status, message, spawned_track, candidate) = runner.spawn.call_args.args
+        assert user_id == 1
+        assert status is update.message.status
+        assert message is update.message
+        assert spawned_track == track
+        assert candidate.url == "https://www.youtube.com/watch?v=u1"
+        assert candidate.title == "Instant Crush"
+        assert candidate.artist == "Daft Punk"
+
+    def test_spotify_link_still_searches_and_offers_candidates(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        track = Track(
+            title="Instant Crush",
+            artist="Daft Punk",
+            source=Source.SPOTIFY,
+            source_url="https://open.spotify.com/track/abc",
+        )
+        candidates = [Candidate(title="First", url="u1")]
+        runner = _make_runner()
+        context = _make_context()
+        context.bot_data[jobs.BOT_DATA_KEY] = runner
+        monkeypatch.setattr(handlers, "resolve_input", lambda text: track)
+        monkeypatch.setattr(handlers, "search", lambda query: candidates)
+        update = _make_update(text="https://open.spotify.com/track/abc")
+
+        asyncio.run(handlers.handle_message(update, context))
+
+        runner.spawn.assert_not_called()
+        assert context.user_data["candidates"] == candidates
+
+    def test_youtube_link_without_url_falls_back_to_search(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        track = Track(title="Instant Crush", source=Source.YOUTUBE)
+        candidates = [Candidate(title="First", url="u1")]
+        runner = _make_runner()
+        context = _make_context()
+        context.bot_data[jobs.BOT_DATA_KEY] = runner
+        monkeypatch.setattr(handlers, "resolve_input", lambda text: track)
+        monkeypatch.setattr(handlers, "search", lambda query: candidates)
+        update = _make_update()
+
+        asyncio.run(handlers.handle_message(update, context))
+
+        runner.spawn.assert_not_called()
+        assert context.user_data["candidates"] == candidates
+
 
 class TestHandleCallback:
     def test_queues_the_selected_track(

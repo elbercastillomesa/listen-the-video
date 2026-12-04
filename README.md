@@ -23,8 +23,11 @@ If you are a rights holder and want content or the project taken down, please op
 
 Intended flow:
 
-1. The user sends the bot a song name or a link (YouTube / Spotify).
-2. The bot resolves the track identity (artist + title).
+1. The user sends the bot a song name or a link (YouTube / Spotify; the `https://`
+   scheme is optional, so `youtube.com/watch?v=...` works too).
+2. The bot resolves the track identity (artist + title). If the typed order looks
+   inverted ("Title - Artist"), it is corrected against MusicBrainz and Deezer
+   before the metadata lookup.
 3. If the input is ambiguous, the bot **shows options** for the user to pick from.
 4. It searches for and downloads the best available audio on YouTube (`yt-dlp`).
 5. It converts the audio to **MP3 320 kbps** (`ffmpeg`).
@@ -72,6 +75,7 @@ suite is deterministic and runs offline.
 | `tests/test_config.py` | Environment loading, defaults, and validation errors. |
 | `tests/test_ratelimit.py` | Per-user sliding-window rate limiter. |
 | `tests/test_resolver.py` | Input detection and track resolution for plain text, YouTube, and Spotify. |
+| `tests/test_matching.py` | Fuzzy artist/title identity resolution, including inverted input. |
 | `tests/test_youtube.py` | YouTube search and audio download (yt-dlp mocked). |
 | `tests/test_converter.py` | MP3 conversion with ffmpeg (subprocess mocked). |
 | `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked). |
@@ -79,7 +83,7 @@ suite is deterministic and runs offline.
 | `tests/test_keyboards.py` | Candidate buttons and callback data parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
-| `tests/test_handlers.py` | Commands, search, result selection, job dispatch, authorization, and the error handler. |
+| `tests/test_handlers.py` | Commands, search, the YouTube-link fast path, result selection, job dispatch, authorization, and the error handler. |
 
 ```bash
 pip install -r requirements-dev.txt

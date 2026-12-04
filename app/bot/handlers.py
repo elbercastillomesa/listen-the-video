@@ -14,7 +14,7 @@ from yt_dlp.utils import DownloadError
 from app.bot import jobs
 from app.bot.keyboards import build_candidates_keyboard, parse_pick_callback
 from app.config import Settings, get_settings
-from app.core.models import Candidate, Track
+from app.core.models import Candidate, Source, Track
 from app.core.ratelimit import RateLimiter
 from app.core.resolver import resolve_input
 from app.core.youtube import build_query, search
@@ -32,18 +32,21 @@ _RATE_LIMITER_KEY = "rate_limiter"
 
 WELCOME_TEXT = (
     "Hi! I'm listen-the-video.\n\n"
-    "Send me a song name or a YouTube/Spotify link. I'll search YouTube, show "
-    "you the matches, and send back the MP3 with its metadata attached.\n\n"
+    "Send me a song name or a YouTube/Spotify link. A YouTube link downloads "
+    "that exact video directly; for a name or a Spotify link I search YouTube "
+    "and show you the matches. Either way you get back the MP3 with its "
+    "metadata attached.\n\n"
     "Use /help to see the available commands."
 )
 
 HELP_TEXT = (
     "How to use me:\n"
     "- Send a song name, for example: Daft Punk - Instant Crush\n"
-    "- Or send a YouTube link\n"
+    "- Or send a YouTube link: I download that exact video, no need to pick\n"
     "- Or send a Spotify link (used as a metadata reference)\n\n"
-    "Pick a result with the buttons under my reply and I'll download, convert "
-    "and tag the MP3 for you.\n\n"
+    "For a song name or a Spotify link I search YouTube and show the matches; "
+    "pick one with the buttons under my reply and I'll download, convert and "
+    "tag the MP3 for you.\n\n"
     "Commands:\n"
     "/start - show the welcome message\n"
     "/help - show this help\n"
@@ -138,6 +141,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text(RESOLVE_FAILED_TEXT)
         return
 
+    if track.source is Source.YOUTUBE and track.source_url:
+        # A YouTube link already points at the exact video: build it directly
+        # instead of searching and asking the user to pick a match.
+        await _start_direct_build(update, context, track, track.source_url)
+        return
+
     query = build_query(track)
     try:
         candidates = await asyncio.to_thread(search, query)
@@ -155,6 +164,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.message.reply_text(
         _format_candidates_prompt(track, candidates),
         reply_markup=build_candidates_keyboard(candidates),
+    )
+
+
+async def _start_direct_build(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, track: Track, url: str
+) -> None:
+    """Queue a build straight from a YouTube link, skipping the picker."""
+    candidate = Candidate(title=track.title, url=url, artist=track.artist)
+    status = await update.message.reply_text(PREPARING_TEXT)
+    _get_runner(context, get_settings()).spawn(
+        update.effective_user.id, status, update.message, track, candidate
     )
 
 
