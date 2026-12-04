@@ -17,7 +17,7 @@ def make_settings() -> Callable[..., Settings]:
     def _make(**overrides: object) -> Settings:
         values: dict[str, object] = {
             "telegram_bot_token": "test-token",
-            "allowed_user_id": None,
+            "allowed_user_ids": None,
             "data_dir": Path("data"),
             "mp3_bitrate": "320k",
             "max_upload_mb": 50,
@@ -25,6 +25,8 @@ def make_settings() -> Callable[..., Settings]:
             "max_concurrent_jobs": 2,
             # Zero keeps every progress edit in tests deterministic.
             "progress_update_interval_seconds": 0.0,
+            "rate_limit_max_jobs": 10,
+            "rate_limit_window_seconds": 3600.0,
         }
         values.update(overrides)
         return Settings(**values)  # type: ignore[arg-type]

@@ -37,18 +37,43 @@ def _get_optional_float(name: str) -> float | None:
         raise RuntimeError(f"{name} must be a number, got {raw!r}.") from exc
 
 
+def _get_user_ids() -> frozenset[int] | None:
+    """Read the allowed Telegram user ids.
+
+    Accepts ``ALLOWED_USER_IDS`` (comma-separated) and the legacy single-id
+    ``ALLOWED_USER_ID``; values from both are unioned. An empty result means the
+    bot is open to anyone.
+    """
+    raw = os.getenv("ALLOWED_USER_IDS", "") + "," + os.getenv("ALLOWED_USER_ID", "")
+    ids: set[int] = set()
+    for token in raw.replace(";", ",").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        try:
+            ids.add(int(token))
+        except ValueError as exc:
+            raise RuntimeError(
+                "ALLOWED_USER_IDS and ALLOWED_USER_ID must be comma-separated "
+                f"integers, got {token!r}."
+            ) from exc
+    return frozenset(ids) or None
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings for the bot."""
 
     telegram_bot_token: str
-    allowed_user_id: int | None
+    allowed_user_ids: frozenset[int] | None
     data_dir: Path
     mp3_bitrate: str
     max_upload_mb: int
     output_filename_template: str
     max_concurrent_jobs: int
     progress_update_interval_seconds: float
+    rate_limit_max_jobs: int
+    rate_limit_window_seconds: float
 
 
 @lru_cache(maxsize=1)
@@ -83,9 +108,22 @@ def get_settings() -> Settings:
             f"{progress_interval}."
         )
 
+    rate_limit_max = _get_optional_int("RATE_LIMIT_MAX_JOBS")
+    if rate_limit_max is not None and rate_limit_max < 0:
+        raise RuntimeError(
+            f"RATE_LIMIT_MAX_JOBS must be zero or greater, got {rate_limit_max}."
+        )
+
+    rate_limit_window = _get_optional_float("RATE_LIMIT_WINDOW_SECONDS")
+    if rate_limit_window is not None and rate_limit_window <= 0:
+        raise RuntimeError(
+            "RATE_LIMIT_WINDOW_SECONDS must be greater than zero, got "
+            f"{rate_limit_window}."
+        )
+
     return Settings(
         telegram_bot_token=token,
-        allowed_user_id=_get_optional_int("ALLOWED_USER_ID"),
+        allowed_user_ids=_get_user_ids(),
         data_dir=Path(os.getenv("DATA_DIR", "data")).expanduser(),
         mp3_bitrate=os.getenv("MP3_BITRATE", "320k").strip() or "320k",
         max_upload_mb=max_upload_mb or 50,
@@ -96,5 +134,9 @@ def get_settings() -> Settings:
         max_concurrent_jobs=max_concurrent_jobs or 2,
         progress_update_interval_seconds=(
             progress_interval if progress_interval is not None else 1.5
+        ),
+        rate_limit_max_jobs=rate_limit_max if rate_limit_max is not None else 10,
+        rate_limit_window_seconds=(
+            rate_limit_window if rate_limit_window is not None else 3600.0
         ),
     )

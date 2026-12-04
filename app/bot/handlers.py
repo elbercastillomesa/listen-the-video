@@ -15,6 +15,7 @@ from app.bot import jobs
 from app.bot.keyboards import build_candidates_keyboard, parse_pick_callback
 from app.config import Settings, get_settings
 from app.core.models import Candidate, Source, Track
+from app.core.ratelimit import RateLimiter
 from app.core.resolver import resolve_input
 from app.core.youtube import build_query, search
 
@@ -27,6 +28,7 @@ _SEARCH_ERRORS = (DownloadError, RuntimeError)
 
 _CANDIDATES_KEY = "candidates"
 _TRACK_KEY = "track"
+_RATE_LIMITER_KEY = "rate_limiter"
 
 WELCOME_TEXT = (
     "Hi! I'm listen-the-video.\n\n"
@@ -62,18 +64,22 @@ EXPIRED_SELECTION_TEXT = (
     "That selection is no longer available. Send the song again for a fresh list."
 )
 PREPARING_TEXT = "Downloading, converting and tagging the MP3..."
+RATE_LIMITED_TEXT = (
+    "You've reached the request limit for now. Please wait a bit before "
+    "sending another track."
+)
 
 
 def _is_authorized(update: Update, settings: Settings) -> bool:
     """Return True if the sender is allowed to use the bot.
 
-    When ALLOWED_USER_ID is not set, the bot is open to anyone.
+    When no allow-list is configured, the bot is open to anyone.
     """
-    if settings.allowed_user_id is None:
+    if settings.allowed_user_ids is None:
         return True
 
     user = update.effective_user
-    return user is not None and user.id == settings.allowed_user_id
+    return user is not None and user.id in settings.allowed_user_ids
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -95,7 +101,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle the /id command, useful to configure ALLOWED_USER_ID."""
+    """Handle the /id command, useful to configure ALLOWED_USER_IDS."""
     user = update.effective_user
     if user is None:
         return
@@ -197,6 +203,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     candidate = candidates[index]
     logger.info("User %s selected %s", update.effective_user.id, candidate.url)
 
+    if not _get_limiter(context, settings).allow(update.effective_user.id):
+        await query.message.reply_text(RATE_LIMITED_TEXT)
+        return
+
     # Editing the text also drops the inline keyboard.
     await query.edit_message_text(f"Selected: {candidate.title}")
     status = await query.message.reply_text(PREPARING_TEXT)
@@ -212,6 +222,19 @@ def _get_runner(context: ContextTypes.DEFAULT_TYPE, settings: Settings) -> jobs.
         runner = jobs.JobRunner(settings)
         context.bot_data[jobs.BOT_DATA_KEY] = runner
     return runner
+
+
+def _get_limiter(
+    context: ContextTypes.DEFAULT_TYPE, settings: Settings
+) -> RateLimiter:
+    """Return the application-wide rate limiter, creating it on first use."""
+    limiter = context.bot_data.get(_RATE_LIMITER_KEY)
+    if limiter is None:
+        limiter = RateLimiter(
+            settings.rate_limit_max_jobs, settings.rate_limit_window_seconds
+        )
+        context.bot_data[_RATE_LIMITER_KEY] = limiter
+    return limiter
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:

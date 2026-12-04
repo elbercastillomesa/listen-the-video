@@ -41,7 +41,10 @@ bounds how many run at once and a user's own jobs run one after another.
 
 ## Status
 
-In development. The initial version targets **personal use** (single user). Planned follow-ups: multi-user support, song library, AI integration (natural-language parsing and disambiguation), and automatic transcription/tagging.
+In development. It started as **personal use** (single user) and now supports
+**several users** through an allow-list plus per-user rate limiting. Planned
+follow-ups: song library, AI integration (natural-language parsing and
+disambiguation), and automatic transcription/tagging.
 
 ---
 
@@ -70,6 +73,7 @@ suite is deterministic and runs offline.
 | --- | --- |
 | `tests/conftest.py` | Shared fixtures (`make_settings`). |
 | `tests/test_config.py` | Environment loading, defaults, and validation errors. |
+| `tests/test_ratelimit.py` | Per-user sliding-window rate limiter. |
 | `tests/test_resolver.py` | Input detection and track resolution for plain text, YouTube, and Spotify. |
 | `tests/test_matching.py` | Fuzzy artist/title identity resolution, including inverted input. |
 | `tests/test_youtube.py` | YouTube search and audio download (yt-dlp mocked). |
@@ -102,6 +106,10 @@ Ideas not yet scheduled. The ones under active planning live in
 
 ### Features
 
+- **Embedded lyrics**: fetch lyrics (e.g. from LRCLIB) and store them inside the
+  MP3 as an `USLT` frame, so players that surface embedded lyrics — such as
+  Musicolet — display them without a separate `.lrc` file. Detailed under
+  "Richer tags" in [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md).
 - **Album / playlist batch mode**: given a Spotify album or playlist link, resolve
   every track and deliver them as a ZIP (or sequentially), respecting the 50 MB
   Telegram upload cap per file.
@@ -116,9 +124,13 @@ Ideas not yet scheduled. The ones under active planning live in
 
 ### Multi-user and scale
 
-- **Multi-user support**: replace the single `ALLOWED_USER_ID` with an allow-list
-  (or a `USERS` table) plus per-user rate limiting. Prerequisite for the items
-  below.
+- **Multi-user support**: an allow-list of Telegram user ids (`ALLOWED_USER_IDS`,
+  with the legacy single-id `ALLOWED_USER_ID` still read and merged) plus a
+  per-user sliding-window rate limit on builds (`RATE_LIMIT_MAX_JOBS` per
+  `RATE_LIMIT_WINDOW_SECONDS`). *(implemented)*
+- **Per-user dashboard**: a per-user view of their own built tracks, usage and
+  remaining rate-limit headroom, surfaced through an inline `/me` (or a small
+  web page) backed by the persistent library below.
 - **Persistent library and history**: store built tracks per user to enable
   `/history`, `/redownload`, and de-duplication by returning a cached file.
 - **Structured job storage**: move in-memory `user_data` state to a small SQLite

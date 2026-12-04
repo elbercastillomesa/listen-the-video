@@ -99,19 +99,28 @@ class TestFormatCandidatesPrompt:
 
 class TestIsAuthorized:
     def test_open_when_no_allowed_user(self, make_settings: Callable[..., Settings]) -> None:
-        settings = make_settings(allowed_user_id=None)
+        settings = make_settings(allowed_user_ids=None)
 
         assert handlers._is_authorized(MagicMock(), settings) is True
 
     def test_allows_matching_user(self, make_settings: Callable[..., Settings]) -> None:
-        settings = make_settings(allowed_user_id=7)
+        settings = make_settings(allowed_user_ids=frozenset({7}))
         update = MagicMock()
         update.effective_user.id = 7
 
         assert handlers._is_authorized(update, settings) is True
 
+    def test_allows_any_user_in_the_allow_list(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_user_ids=frozenset({7, 8}))
+        update = MagicMock()
+        update.effective_user.id = 8
+
+        assert handlers._is_authorized(update, settings) is True
+
     def test_blocks_other_user(self, make_settings: Callable[..., Settings]) -> None:
-        settings = make_settings(allowed_user_id=7)
+        settings = make_settings(allowed_user_ids=frozenset({7}))
         update = MagicMock()
         update.effective_user.id = 8
 
@@ -120,7 +129,7 @@ class TestIsAuthorized:
     def test_blocks_when_user_is_missing(
         self, make_settings: Callable[..., Settings]
     ) -> None:
-        settings = make_settings(allowed_user_id=7)
+        settings = make_settings(allowed_user_ids=frozenset({7}))
         update = MagicMock()
         update.effective_user = None
 
@@ -142,7 +151,7 @@ class TestCommands:
         self, monkeypatch, make_settings: Callable[..., Settings]
     ) -> None:
         monkeypatch.setattr(
-            handlers, "get_settings", lambda: make_settings(allowed_user_id=7)
+            handlers, "get_settings", lambda: make_settings(allowed_user_ids=frozenset({7}))
         )
         update = _make_update(user_id=8)
 
@@ -270,7 +279,7 @@ class TestHandleMessage:
         self, monkeypatch, make_settings: Callable[..., Settings]
     ) -> None:
         monkeypatch.setattr(
-            handlers, "get_settings", lambda: make_settings(allowed_user_id=7)
+            handlers, "get_settings", lambda: make_settings(allowed_user_ids=frozenset({7}))
         )
         update = _make_update(user_id=8)
 
@@ -434,7 +443,7 @@ class TestHandleCallback:
         self, monkeypatch, make_settings: Callable[..., Settings]
     ) -> None:
         monkeypatch.setattr(
-            handlers, "get_settings", lambda: make_settings(allowed_user_id=7)
+            handlers, "get_settings", lambda: make_settings(allowed_user_ids=frozenset({7}))
         )
         context = _make_context()
         _with_selection(context)
@@ -446,6 +455,28 @@ class TestHandleCallback:
         update.callback_query.message.reply_text.assert_awaited_once_with(
             handlers.PRIVATE_BOT_TEXT
         )
+
+    def test_blocks_after_rate_limit_is_exceeded(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers, "get_settings", lambda: make_settings(rate_limit_max_jobs=1)
+        )
+        runner = _make_runner()
+        context = _make_context()
+        context.bot_data[jobs.BOT_DATA_KEY] = runner
+        _with_selection(context)
+
+        first = _make_callback_update("pick:0")
+        asyncio.run(handlers.handle_callback(first, context))
+        second = _make_callback_update("pick:0")
+        asyncio.run(handlers.handle_callback(second, context))
+
+        runner.spawn.assert_called_once()
+        second.callback_query.message.reply_text.assert_awaited_once_with(
+            handlers.RATE_LIMITED_TEXT
+        )
+        second.callback_query.edit_message_text.assert_not_awaited()
 
     def test_ignores_missing_callback_query(self) -> None:
         update = MagicMock()
@@ -474,6 +505,27 @@ class TestGetRunner:
         context.bot_data[jobs.BOT_DATA_KEY] = stored
 
         assert handlers._get_runner(context, make_settings()) is stored
+
+
+class TestGetLimiter:
+    def test_creates_a_limiter_once(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        context = _make_context()
+
+        first = handlers._get_limiter(context, make_settings())
+        second = handlers._get_limiter(context, make_settings())
+
+        assert first is second
+
+    def test_returns_the_stored_limiter(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        context = _make_context()
+        stored = MagicMock()
+        context.bot_data[handlers._RATE_LIMITER_KEY] = stored
+
+        assert handlers._get_limiter(context, make_settings()) is stored
 
 
 class TestErrorHandler:
