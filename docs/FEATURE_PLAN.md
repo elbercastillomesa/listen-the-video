@@ -131,6 +131,51 @@ edited and finally deleted.
 
 ---
 
+## Multi-user support (allow-list + rate limiting)
+
+> **Status:** implemented (branch `multiuser-support`).
+
+**Goal.** Let several people share one bot instance safely: decide *who* may talk
+to it, and *how much work* each may request.
+
+**Design.**
+
+- Replace the single `ALLOWED_USER_ID` with `ALLOWED_USER_IDS` (comma-separated).
+  [`_get_user_ids`](../app/config.py) unions both variables, so existing `.env`
+  files keep working; an empty set means the bot is open to anyone.
+- The authorization gate [`_is_authorized`](../app/bot/handlers.py) checks
+  membership in the allow-list instead of an exact single id.
+- New Telegram-free module [`app/core/ratelimit.py`](../app/core/ratelimit.py): a
+  per-user sliding-window limiter (`RateLimiter.allow(user_id)`) with an
+  injectable clock; `max_jobs == 0` disables limiting. It lives in `bot_data`,
+  like the job runner.
+- The build path (the candidate-button callback) consults the limiter before
+  spawning a job; an over-limit request gets a friendly message and no job.
+
+**Config (new).**
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `ALLOWED_USER_IDS` | *(empty)* | Comma-separated ids. Empty = open to anyone. |
+| `ALLOWED_USER_ID` | *(empty)* | Legacy single id; unioned into the list. |
+| `RATE_LIMIT_MAX_JOBS` | `10` | Builds per user per window. `0` disables. |
+| `RATE_LIMIT_WINDOW_SECONDS` | `3600` | Sliding-window length, in seconds. |
+
+**Edge cases / risks.**
+
+- Counters are in-memory per container: a restart clears them. Acceptable until
+  the structured job store lands below.
+- Only builds are limited (searches are not), matching "max jobs".
+- Back-compat: the union of the two variables means a stale `ALLOWED_USER_ID`
+  cannot silently lock the owner out.
+
+**Tests.** `tests/test_ratelimit.py` (limit, sliding window, per-user isolation,
+`0` disables); `tests/test_config.py` (list parsing, legacy merge, malformed
+value and rate-limit validation); `tests/test_handlers.py` (allow-list
+membership, the rate-limit gate suppresses the spawn).
+
+---
+
 ## #4 — `/cancel` and better selection state
 
 **Goal.** Bound the lifetime of the stored candidate list, let the user refresh
@@ -313,8 +358,8 @@ persist a small append-only record instead. Metrics are deferred for now.
 ## Cross-cutting summary
 
 **New files:** `app/core/cache.py`, `app/core/progress.py`, `app/bot/jobs.py`,
-`app/core/naming.py`, `app/core/metrics.py`, `app/healthcheck.py`, plus matching
-tests.
+`app/core/ratelimit.py`, `app/core/naming.py`, `app/core/metrics.py`,
+`app/healthcheck.py`, plus matching tests.
 
 **Modified files:** `app/config.py`, `app/core/metadata.py`, `app/core/tagger.py`,
 `app/core/pipeline.py`, `app/core/youtube.py`, `app/bot/handlers.py`,
@@ -324,7 +369,8 @@ tests.
 **New environment variables:** `CACHE_ENABLED`, `CACHE_TTL_DAYS`, `CACHE_DIR`,
 `MAX_CONCURRENT_JOBS`, `PROGRESS_UPDATE_INTERVAL_SECONDS`,
 `SELECTION_TTL_MINUTES`, `ENABLE_LYRICS`, `LRCLIB_TIMEOUT`,
-`OUTPUT_FILENAME_TEMPLATE`.
+`OUTPUT_FILENAME_TEMPLATE`, `ALLOWED_USER_IDS`, `RATE_LIMIT_MAX_JOBS`,
+`RATE_LIMIT_WINDOW_SECONDS`.
 
 All defaults preserve current behaviour, so no breaking changes to existing
 deployments.
