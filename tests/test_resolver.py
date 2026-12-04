@@ -44,6 +44,29 @@ class TestDetectSource:
     def test_detects_plain_text(self, text: str) -> None:
         assert resolver.detect_source(text) is Source.TEXT
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "youtube.com/watch?v=dQw4w9WgXcQ",
+            "www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "m.youtube.com/watch?v=dQw4w9WgXcQ",
+            "youtube.com/shorts/dQw4w9WgXcQ",
+            "youtu.be/dQw4w9WgXcQ",
+        ],
+    )
+    def test_detects_youtube_without_a_scheme(self, text: str) -> None:
+        assert resolver.detect_source(text) is Source.YOUTUBE
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+            "open.spotify.com/intl-es/track/4cOdK2wGLETKBW3PvgPWqT",
+        ],
+    )
+    def test_detects_spotify_without_a_scheme(self, text: str) -> None:
+        assert resolver.detect_source(text) is Source.SPOTIFY
+
 
 class TestResolveText:
     def test_splits_artist_and_title(self) -> None:
@@ -225,6 +248,31 @@ class TestResolveInput:
 
         assert track.source is Source.SPOTIFY
 
+    def test_fetches_a_bare_youtube_link_with_a_scheme(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str] = []
+        _patch_youtube_recording(monkeypatch, {"title": "Some Song"}, seen)
+
+        track = resolver.resolve_input("youtube.com/watch?v=abc")
+
+        assert seen == ["https://youtube.com/watch?v=abc"]
+        assert track.source is Source.YOUTUBE
+        assert track.source_url == "https://youtube.com/watch?v=abc"
+
+    def test_fetches_a_bare_spotify_link_with_a_scheme(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[str] = []
+        _patch_requests_recording(
+            monkeypatch, '<meta property="og:title" content="Some Song"/>', seen
+        )
+
+        track = resolver.resolve_input("open.spotify.com/track/abc")
+
+        assert seen == ["https://open.spotify.com/track/abc"]
+        assert track.source is Source.SPOTIFY
+
 
 class _FakeResponse:
     def __init__(self, text: str) -> None:
@@ -252,7 +300,34 @@ def _patch_requests(monkeypatch: pytest.MonkeyPatch, html: str) -> None:
     monkeypatch.setattr(resolver.requests, "get", lambda *a, **k: _FakeResponse(html))
 
 
+def _patch_requests_recording(
+    monkeypatch: pytest.MonkeyPatch, html: str, seen: list[str]
+) -> None:
+    def fake_get(url: str, *args: object, **kwargs: object) -> "_FakeResponse":
+        seen.append(url)
+        return _FakeResponse(html)
+
+    monkeypatch.setattr(resolver.requests, "get", fake_get)
+
+
 def _patch_youtube(monkeypatch: pytest.MonkeyPatch, info: dict) -> None:
     monkeypatch.setattr(
         resolver.yt_dlp, "YoutubeDL", lambda options: _FakeYoutubeDL(info)
     )
+
+
+def _patch_youtube_recording(
+    monkeypatch: pytest.MonkeyPatch, info: dict, seen: list[str]
+) -> None:
+    def fake_youtube_dl(options: dict) -> "_FakeYoutubeDL":
+        downloader = _FakeYoutubeDL(info)
+        original = downloader.extract_info
+
+        def extract_info(url: str, download: bool = False) -> dict:
+            seen.append(url)
+            return original(url, download)
+
+        downloader.extract_info = extract_info  # type: ignore[method-assign]
+        return downloader
+
+    monkeypatch.setattr(resolver.yt_dlp, "YoutubeDL", fake_youtube_dl)
