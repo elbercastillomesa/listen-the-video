@@ -64,6 +64,86 @@ disambiguation), and automatic transcription/tagging.
 - `ffmpeg` available on the system (bundled in the Docker image).
 - Docker (recommended) or Python 3.11+ installed locally.
 
+## Deployment
+
+### Docker (recommended on a capable host)
+
+```bash
+cp .env.example .env   # then set TELEGRAM_BOT_TOKEN
+docker compose up -d --build
+```
+
+### Native (systemd)
+
+For a low-RAM arm64 board such as the **ODROID-C2+** (2 GB), running the bot
+directly under systemd avoids the Docker daemon's memory overhead. The bot uses
+only ~50-100 MB at runtime; the heavy work is the on-device `pip` install and the
+concurrent `yt-dlp`/`ffmpeg` jobs, so a single concurrent job is the safe default.
+
+1. Install the system dependencies:
+
+   ```bash
+   sudo apt update && sudo apt install -y ffmpeg python3-venv git
+   ```
+
+2. Create a dedicated unprivileged user and clone the code:
+
+   ```bash
+   sudo useradd --system --create-home --shell /usr/sbin/nologin ltv
+   sudo git clone https://github.com/elbercastillomesa/listen-the-video /opt/listen-the-video
+   sudo chown -R ltv:ltv /opt/listen-the-video
+   ```
+
+3. Build the virtual environment and install dependencies:
+
+   ```bash
+   cd /opt/listen-the-video
+   sudo -u ltv python3 -m venv .venv
+   sudo -u ltv .venv/bin/pip install -r requirements.txt
+   ```
+
+4. Configure the bot:
+
+   ```bash
+   sudo -u ltv cp .env.example .env
+   sudo -u ltv nano .env   # set TELEGRAM_BOT_TOKEN (and the allow-lists)
+   sudo chmod 600 .env
+   ```
+
+   On a 2 GB board also set `MAX_CONCURRENT_JOBS=1` in `.env`.
+
+5. Install and start the service:
+
+   ```bash
+   sudo cp deploy/listen-the-video.service /etc/systemd/system/
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now listen-the-video
+   ```
+
+6. Follow the logs:
+
+   ```bash
+   journalctl -u listen-the-video -f
+   ```
+
+The unit assumes the code lives in `/opt/listen-the-video` and runs as the `ltv`
+user; edit [`deploy/listen-the-video.service`](deploy/listen-the-video.service) if
+you install elsewhere.
+
+**Keep `yt-dlp` fresh** — YouTube changes break extraction over time, so update it
+periodically:
+
+```bash
+sudo -u ltv /opt/listen-the-video/.venv/bin/pip install -U yt-dlp
+sudo systemctl restart listen-the-video
+```
+
+> **Note.** The code requires **Python 3.11+** (it uses `enum.StrEnum`). A distro
+> release old enough to ship Python 3.10 or older (e.g. the default Python on
+> Ubuntu 20.04) needs a newer interpreter from
+> [deadsnakes](https://launchpad.net/~deadsnakes/+archive/ubuntu/ppa) or a source
+> build before creating the venv.
+
 ## Testing
 
 Tests live in `tests/` and run with pytest. Network calls are mocked, so the
@@ -124,10 +204,16 @@ Ideas not yet scheduled. The ones under active planning live in
 
 ### Multi-user and scale
 
-- **Multi-user support**: an allow-list of Telegram user ids (`ALLOWED_USER_IDS`,
-  with the legacy single-id `ALLOWED_USER_ID` still read and merged) plus a
+- **Multi-user support**: an allow-list by Telegram user id (`ALLOWED_USER_IDS`,
+  with the legacy single-id `ALLOWED_USER_ID` still read and merged) or by
+  username (`ALLOWED_USERNAMES`, case-insensitive, leading `@` optional), plus a
   per-user sliding-window rate limit on builds (`RATE_LIMIT_MAX_JOBS` per
-  `RATE_LIMIT_WINDOW_SECONDS`). *(implemented)*
+  `RATE_LIMIT_WINDOW_SECONDS`). Users without a public username can only be
+  allowed by id; `/id` shows both. *(implemented)*
+- **Handle binding and request/approval onboarding**: bind a username to its
+  numeric id on first use so a later rename never locks anyone out, and let
+  unknown users request access for the owner to approve — so nobody has to look
+  up ids by hand.
 - **Per-user dashboard**: a per-user view of their own built tracks, usage and
   remaining rate-limit headroom, surfaced through an inline `/me` (or a small
   web page) backed by the persistent library below.

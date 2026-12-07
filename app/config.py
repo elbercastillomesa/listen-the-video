@@ -41,8 +41,8 @@ def _get_user_ids() -> frozenset[int] | None:
     """Read the allowed Telegram user ids.
 
     Accepts ``ALLOWED_USER_IDS`` (comma-separated) and the legacy single-id
-    ``ALLOWED_USER_ID``; values from both are unioned. An empty result means the
-    bot is open to anyone.
+    ``ALLOWED_USER_ID``; values from both are unioned. An empty result means no
+    user is restricted by id.
     """
     raw = os.getenv("ALLOWED_USER_IDS", "") + "," + os.getenv("ALLOWED_USER_ID", "")
     ids: set[int] = set()
@@ -60,12 +60,29 @@ def _get_user_ids() -> frozenset[int] | None:
     return frozenset(ids) or None
 
 
+def _get_usernames() -> frozenset[str] | None:
+    """Read the allowed Telegram usernames.
+
+    Accepts ``ALLOWED_USERNAMES`` (comma-separated). A leading ``@`` and any
+    surrounding whitespace are stripped, and values are lowercased since
+    Telegram usernames are case-insensitive. An empty result means no user is
+    restricted by username.
+    """
+    names: set[str] = set()
+    for token in os.getenv("ALLOWED_USERNAMES", "").replace(";", ",").split(","):
+        name = token.strip().lstrip("@").lower()
+        if name:
+            names.add(name)
+    return frozenset(names) or None
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings for the bot."""
 
     telegram_bot_token: str
     allowed_user_ids: frozenset[int] | None
+    allowed_usernames: frozenset[str] | None
     data_dir: Path
     mp3_bitrate: str
     max_upload_mb: int
@@ -124,6 +141,7 @@ def get_settings() -> Settings:
     return Settings(
         telegram_bot_token=token,
         allowed_user_ids=_get_user_ids(),
+        allowed_usernames=_get_usernames(),
         data_dir=Path(os.getenv("DATA_DIR", "data")).expanduser(),
         mp3_bitrate=os.getenv("MP3_BITRATE", "320k").strip() or "320k",
         max_upload_mb=max_upload_mb or 50,

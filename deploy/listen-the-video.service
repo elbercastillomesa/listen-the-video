@@ -1,0 +1,26 @@
+[Unit]
+Description=listen-the-video Telegram bot
+Documentation=https://github.com/elbercastillomesa/listen-the-video
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ltv
+Group=ltv
+WorkingDirectory=/opt/listen-the-video
+Environment=PYTHONUNBUFFERED=1
+Environment=MAX_CONCURRENT_JOBS=1
+ExecStart=/opt/listen-the-video/.venv/bin/python -m app.main
+Restart=on-failure
+RestartSec=5
+
+# Hardening: the bot only needs to write under its data directory.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/listen-the-video/data
+
+[Install]
+WantedBy=multi-user.target

@@ -22,6 +22,7 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     monkeypatch.delenv("ALLOWED_USER_ID", raising=False)
     monkeypatch.setenv("ALLOWED_USER_IDS", "42, 43")
+    monkeypatch.setenv("ALLOWED_USERNAMES", "Alice, @Bob")
     monkeypatch.setenv("DATA_DIR", "/tmp/downloads")
     monkeypatch.setenv("MP3_BITRATE", "192k")
     monkeypatch.setenv("MAX_UPLOAD_MB", "20")
@@ -35,6 +36,7 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert settings.telegram_bot_token == "token"
     assert settings.allowed_user_ids == frozenset({42, 43})
+    assert settings.allowed_usernames == frozenset({"alice", "bob"})
     assert settings.data_dir == Path("/tmp/downloads")
     assert settings.mp3_bitrate == "192k"
     assert settings.max_upload_mb == 20
@@ -49,6 +51,7 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     monkeypatch.delenv("ALLOWED_USER_ID", raising=False)
     monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
+    monkeypatch.delenv("ALLOWED_USERNAMES", raising=False)
     monkeypatch.delenv("DATA_DIR", raising=False)
     monkeypatch.delenv("MP3_BITRATE", raising=False)
     monkeypatch.delenv("MAX_UPLOAD_MB", raising=False)
@@ -61,6 +64,7 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = config.get_settings()
 
     assert settings.allowed_user_ids is None
+    assert settings.allowed_usernames is None
     assert settings.data_dir == Path("data")
     assert settings.mp3_bitrate == "320k"
     assert settings.max_upload_mb == 50
@@ -109,6 +113,17 @@ def test_unions_allowed_user_ids_with_legacy_id(
     settings = config.get_settings()
 
     assert settings.allowed_user_ids == frozenset({7, 42, 43})
+
+
+def test_normalizes_allowed_usernames(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.delenv("ALLOWED_USER_ID", raising=False)
+    monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
+    monkeypatch.setenv("ALLOWED_USERNAMES", " Alice , @Bob ; carol ")
+
+    settings = config.get_settings()
+
+    assert settings.allowed_usernames == frozenset({"alice", "bob", "carol"})
 
 
 def test_raises_when_max_upload_mb_is_not_positive(

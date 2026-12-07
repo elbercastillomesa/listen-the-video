@@ -218,7 +218,8 @@ edited and finally deleted.
 
 ## Multi-user support (allow-list + rate limiting)
 
-> **Status:** implemented (branch `multiuser-support`).
+> **Status:** implemented — the id allow-list and rate limiter merged in #35; the
+> username allow-list is added on top.
 
 **Goal.** Let several people share one bot instance safely: decide *who* may talk
 to it, and *how much work* each may request.
@@ -227,9 +228,18 @@ to it, and *how much work* each may request.
 
 - Replace the single `ALLOWED_USER_ID` with `ALLOWED_USER_IDS` (comma-separated).
   [`_get_user_ids`](../app/config.py) unions both variables, so existing `.env`
-  files keep working; an empty set means the bot is open to anyone.
-- The authorization gate [`_is_authorized`](../app/bot/handlers.py) checks
-  membership in the allow-list instead of an exact single id.
+  files keep working; an empty set means no user is restricted by id.
+- Add an optional username allow-list, `ALLOWED_USERNAMES` (comma-separated,
+  case-insensitive, a leading `@` is stripped by
+  [`_get_usernames`](../app/config.py)). Telegram exposes no way to resolve a
+  handle to an id before that user contacts the bot, so handles are matched
+  against the incoming update's `effective_user.username`.
+- The authorization gate [`_is_authorized`](../app/bot/handlers.py) grants access
+  when **both** lists are empty, or when the sender's id **or** username is
+  listed. A user with no public username can only be allowed by id.
+- `/id` is deliberately **not** gated, so an unknown user can read their own
+  numeric id and `@username` and send them to the owner; the private-bot message
+  points them at it.
 - New Telegram-free module [`app/core/ratelimit.py`](../app/core/ratelimit.py): a
   per-user sliding-window limiter (`RateLimiter.allow(user_id)`) with an
   injectable clock; `max_jobs == 0` disables limiting. It lives in `bot_data`,
@@ -241,8 +251,9 @@ to it, and *how much work* each may request.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `ALLOWED_USER_IDS` | *(empty)* | Comma-separated ids. Empty = open to anyone. |
+| `ALLOWED_USER_IDS` | *(empty)* | Comma-separated ids. Empty + no usernames = open to anyone. |
 | `ALLOWED_USER_ID` | *(empty)* | Legacy single id; unioned into the list. |
+| `ALLOWED_USERNAMES` | *(empty)* | Comma-separated handles; case-insensitive, `@` optional. |
 | `RATE_LIMIT_MAX_JOBS` | `10` | Builds per user per window. `0` disables. |
 | `RATE_LIMIT_WINDOW_SECONDS` | `3600` | Sliding-window length, in seconds. |
 
@@ -251,13 +262,23 @@ to it, and *how much work* each may request.
 - Counters are in-memory per container: a restart clears them. Acceptable until
   the structured job store lands below.
 - Only builds are limited (searches are not), matching "max jobs".
-- Back-compat: the union of the two variables means a stale `ALLOWED_USER_ID`
+- Back-compat: the union of the two id variables means a stale `ALLOWED_USER_ID`
   cannot silently lock the owner out.
+- Usernames are unique but mutable: a rename (or a freed handle later claimed by
+  someone else) can grant or revoke access. The follow-ups below remove this.
+
+**Future follow-ups.**
+
+- **(B) Bind handle → id on first use** so a later rename never locks a user out.
+- **(C) Request/approval onboarding**: an unknown user asks for access, the owner
+  approves from a message showing the requester's id and `@username`, and the id
+  is persisted — so nobody looks up ids by hand.
 
 **Tests.** `tests/test_ratelimit.py` (limit, sliding window, per-user isolation,
-`0` disables); `tests/test_config.py` (list parsing, legacy merge, malformed
-value and rate-limit validation); `tests/test_handlers.py` (allow-list
-membership, the rate-limit gate suppresses the spawn).
+`0` disables); `tests/test_config.py` (id list parsing, legacy merge, username
+normalization, malformed value and rate-limit validation); `tests/test_handlers.py`
+(id/username membership, open only when both lists are empty, `/id` shows id and
+handle, the rate-limit gate suppresses the spawn).
 
 ---
 
@@ -486,8 +507,8 @@ candidates; a YouTube track without a URL falls back to search.
 **New environment variables:** `CACHE_ENABLED`, `CACHE_TTL_DAYS`, `CACHE_DIR`,
 `MAX_CONCURRENT_JOBS`, `PROGRESS_UPDATE_INTERVAL_SECONDS`,
 `SELECTION_TTL_MINUTES`, `ENABLE_LYRICS`, `LRCLIB_TIMEOUT`,
-`OUTPUT_FILENAME_TEMPLATE`, `ALLOWED_USER_IDS`, `RATE_LIMIT_MAX_JOBS`,
-`RATE_LIMIT_WINDOW_SECONDS`.
+`OUTPUT_FILENAME_TEMPLATE`, `ALLOWED_USER_IDS`, `ALLOWED_USERNAMES`,
+`RATE_LIMIT_MAX_JOBS`, `RATE_LIMIT_WINDOW_SECONDS`.
 
 All defaults preserve current behaviour, so no breaking changes to existing
 deployments.

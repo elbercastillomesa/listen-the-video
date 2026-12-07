@@ -18,6 +18,7 @@ def make_settings() -> Callable[..., Settings]:
         values: dict[str, object] = {
             "telegram_bot_token": "test-token",
             "allowed_user_ids": None,
+            "allowed_usernames": None,
             "data_dir": Path("data"),
             "mp3_bitrate": "320k",
             "max_upload_mb": 50,
