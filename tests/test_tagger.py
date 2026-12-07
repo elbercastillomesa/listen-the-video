@@ -8,6 +8,7 @@ import pytest
 from mutagen.id3 import APIC, ID3
 
 from app.core import tagger
+from app.core.cache import CoverCache
 from app.core.metadata import TrackMetadata
 
 
@@ -76,6 +77,42 @@ class TestTagMp3:
         images = ID3(path).getall("APIC")
         assert len(images) == 1
         assert images[0].data == b"NEW"
+
+    def test_reuses_a_cached_cover_without_network(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cache = CoverCache(tmp_path / "cache", ttl_seconds=None)
+        cache.put("https://cover/1", "image/png", b"CACHED")
+        calls: list[int] = []
+
+        def _unexpected(*args: object, **kwargs: object) -> None:
+            calls.append(1)
+            raise AssertionError("network hit")
+
+        monkeypatch.setattr(tagger.requests, "get", _unexpected)
+        path = _make_mp3(tmp_path)
+
+        tagger.tag_mp3(
+            path, TrackMetadata(title="Song", cover_url="https://cover/1"), cache
+        )
+
+        images = ID3(path).getall("APIC")
+        assert images[0].mime == "image/png"
+        assert images[0].data == b"CACHED"
+        assert calls == []
+
+    def test_caches_a_downloaded_cover(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cache = CoverCache(tmp_path / "cache", ttl_seconds=None)
+        _patch_cover(monkeypatch, b"LOGODATA", "image/png")
+        path = _make_mp3(tmp_path)
+
+        tagger.tag_mp3(
+            path, TrackMetadata(title="Song", cover_url="https://cover/9"), cache
+        )
+
+        assert cache.get("https://cover/9") == ("image/png", b"LOGODATA")
 
 
 def _make_mp3(tmp_path: Path) -> Path:

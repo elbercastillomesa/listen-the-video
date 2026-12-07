@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import Settings
+from app.core.cache import build_caches
 from app.core.converter import convert_to_mp3
 from app.core.matching import identify
 from app.core.metadata import TrackMetadata, fetch_metadata
@@ -52,6 +53,7 @@ def build_mp3(
         mutagen), after removing the working directory.
     """
     settings.data_dir.mkdir(parents=True, exist_ok=True)
+    caches = build_caches(settings)
     work_dir = Path(tempfile.mkdtemp(prefix=_WORK_DIR_PREFIX, dir=settings.data_dir))
 
     try:
@@ -61,9 +63,9 @@ def build_mp3(
         mp3 = convert_to_mp3(source, settings.mp3_bitrate, dest_dir=work_dir)
         enriched = _enrich_track(track, candidate)
         identified = _identify_track(enriched)
-        metadata = fetch_metadata(identified)
+        metadata = fetch_metadata(identified, caches.metadata)
         on_progress(Progress(Stage.TAGGING))
-        tag_mp3(mp3, metadata)
+        tag_mp3(mp3, metadata, caches.cover)
         mp3 = _rename(mp3, metadata, identified, settings.output_filename_template)
     except Exception:
         shutil.rmtree(work_dir, ignore_errors=True)

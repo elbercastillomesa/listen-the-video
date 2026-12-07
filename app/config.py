@@ -37,6 +37,18 @@ def _get_optional_float(name: str) -> float | None:
         raise RuntimeError(f"{name} must be a number, got {raw!r}.") from exc
 
 
+def _get_optional_bool(name: str) -> bool | None:
+    """Read an optional boolean environment variable."""
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return None
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError(f"{name} must be a boolean, got {raw!r}.")
+
+
 def _get_user_ids() -> frozenset[int] | None:
     """Read the allowed Telegram user ids.
 
@@ -91,6 +103,9 @@ class Settings:
     progress_update_interval_seconds: float
     rate_limit_max_jobs: int
     rate_limit_window_seconds: float
+    cache_enabled: bool
+    cache_ttl_days: int
+    cache_dir: Path
 
 
 @lru_cache(maxsize=1)
@@ -138,11 +153,21 @@ def get_settings() -> Settings:
             f"{rate_limit_window}."
         )
 
+    cache_ttl_days = _get_optional_int("CACHE_TTL_DAYS")
+    if cache_ttl_days is not None and cache_ttl_days < 0:
+        raise RuntimeError(
+            f"CACHE_TTL_DAYS must be zero or greater, got {cache_ttl_days}."
+        )
+
+    data_dir = Path(os.getenv("DATA_DIR", "data")).expanduser()
+    cache_dir_raw = os.getenv("CACHE_DIR", "").strip()
+    cache_enabled = _get_optional_bool("CACHE_ENABLED")
+
     return Settings(
         telegram_bot_token=token,
         allowed_user_ids=_get_user_ids(),
         allowed_usernames=_get_usernames(),
-        data_dir=Path(os.getenv("DATA_DIR", "data")).expanduser(),
+        data_dir=data_dir,
         mp3_bitrate=os.getenv("MP3_BITRATE", "320k").strip() or "320k",
         max_upload_mb=max_upload_mb or 50,
         # Empty value keeps the downloaded file's original name.
@@ -156,5 +181,10 @@ def get_settings() -> Settings:
         rate_limit_max_jobs=rate_limit_max if rate_limit_max is not None else 10,
         rate_limit_window_seconds=(
             rate_limit_window if rate_limit_window is not None else 3600.0
+        ),
+        cache_enabled=cache_enabled if cache_enabled is not None else True,
+        cache_ttl_days=cache_ttl_days if cache_ttl_days is not None else 30,
+        cache_dir=(
+            Path(cache_dir_raw).expanduser() if cache_dir_raw else data_dir / "cache"
         ),
     )

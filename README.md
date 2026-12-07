@@ -39,6 +39,9 @@ While a track is being prepared, a status message reports the current stage
 (downloading, converting, tagging, uploading). Builds are queued: a global cap
 bounds how many run at once and a user's own jobs run one after another.
 
+Metadata and cover art are cached on disk (`CACHE_ENABLED`, `CACHE_TTL_DAYS`), so
+repeating a track skips the Deezer/MusicBrainz/Cover Art Archive lookups.
+
 ## Status
 
 In development. It started as **personal use** (single user) and now supports
@@ -158,6 +161,7 @@ suite is deterministic and runs offline.
 | `tests/test_matching.py` | Fuzzy artist/title identity resolution, including inverted input. |
 | `tests/test_youtube.py` | YouTube search and audio download (yt-dlp mocked). |
 | `tests/test_converter.py` | MP3 conversion with ffmpeg (subprocess mocked). |
+| `tests/test_cache.py` | On-disk metadata/cover caches: round-trip, TTL, corrupt-entry tolerance, atomic writes. |
 | `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked). |
 | `tests/test_tagger.py` | ID3 tagging and cover art embedding with mutagen. |
 | `tests/test_keyboards.py` | Candidate buttons and callback data parsing. |

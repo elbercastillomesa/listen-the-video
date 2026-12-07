@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import requests
 from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TALB, TCON, TDRC, TIT2, TPE1
@@ -11,13 +12,18 @@ from mutagen.id3 import Frame
 
 from app.core.metadata import TrackMetadata
 
+if TYPE_CHECKING:
+    from app.core.cache import CoverCache
+
 logger = logging.getLogger(__name__)
 
 _COVER_TYPE = 3  # ID3 attached picture type: front cover.
 _DEFAULT_COVER_MIME = "image/jpeg"
 
 
-def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
+def tag_mp3(
+    path: Path, metadata: TrackMetadata, cover_cache: CoverCache | None = None
+) -> None:
     """Write ID3 tags (and cover art, when available) into the MP3 at `path`."""
     try:
         tags = ID3(path)
@@ -31,7 +37,7 @@ def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
     _set_text(tags, TCON, metadata.genre)
 
     if metadata.cover_url:
-        cover = _download_cover(metadata.cover_url)
+        cover = _download_cover(metadata.cover_url, cover_cache)
         if cover is not None:
             mime, data = cover
             tags.delall("APIC")
@@ -46,7 +52,15 @@ def _set_text(tags: ID3, frame_type: type[Frame], value: str | None) -> None:
         tags.setall(frame_type.__name__, [frame_type(encoding=3, text=value)])
 
 
-def _download_cover(url: str) -> tuple[str, bytes] | None:
+def _download_cover(
+    url: str, cache: CoverCache | None = None
+) -> tuple[str, bytes] | None:
+    """Return ``(mime, bytes)`` for a cover URL, serving repeat hits from cache."""
+    if cache is not None:
+        cached = cache.get(url)
+        if cached is not None:
+            return cached
+
     try:
         response = requests.get(url, timeout=15)
         response.raise_for_status()
@@ -58,4 +72,7 @@ def _download_cover(url: str) -> tuple[str, bytes] | None:
         return None
 
     mime = response.headers.get("Content-Type", _DEFAULT_COVER_MIME)
-    return mime.split(";")[0].strip() or _DEFAULT_COVER_MIME, response.content
+    result = (mime.split(";")[0].strip() or _DEFAULT_COVER_MIME, response.content)
+    if cache is not None:
+        cache.put(url, result[0], result[1])
+    return result

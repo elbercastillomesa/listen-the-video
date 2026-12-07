@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import musicbrainzngs
 import pytest
 
 from app.core import metadata
+from app.core.cache import MetadataCache
 from app.core.models import Track
 
 _TRACK = Track(title="Instant Crush", artist="Daft Punk")
@@ -285,6 +288,65 @@ class TestFetchMetadata:
         assert meta.artist == "Daft Punk"
 
 
+class TestCaching:
+    def test_second_lookup_is_served_from_cache(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=_deezer_album())
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        cache = MetadataCache(tmp_path, ttl_seconds=None)
+
+        first = metadata.fetch_metadata(_TRACK, cache)
+
+        # Any further network call now fails the test.
+        _patch_deezer(monkeypatch, error=AssertionError("deezer hit"))
+        _patch_musicbrainz(monkeypatch, error=AssertionError("musicbrainz hit"))
+        second = metadata.fetch_metadata(_TRACK, cache)
+
+        assert second == first
+
+    def test_stores_the_merged_result(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=_deezer_album())
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        cache = MetadataCache(tmp_path, ttl_seconds=None)
+
+        metadata.fetch_metadata(_TRACK, cache)
+
+        assert cache.get(_TRACK.artist, _TRACK.title) == {
+            "title": "Instant Crush",
+            "artist": "Daft Punk",
+            "album": "Random Access Memories",
+            "date": "2013",
+            "genre": "electronic",
+            "cover_url": "https://cdn.deezer.com/cover.jpg",
+        }
+
+    def test_does_not_cache_when_both_sources_miss(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _patch_deezer(monkeypatch, search=[])
+        _patch_musicbrainz(monkeypatch, recordings={"recording-list": []})
+        cache = MetadataCache(tmp_path, ttl_seconds=None)
+
+        metadata.fetch_metadata(_TRACK, cache)
+
+        assert cache.get(_TRACK.artist, _TRACK.title) is None
+
+    def test_ignores_a_cached_payload_with_unknown_keys(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        cache = MetadataCache(tmp_path, ttl_seconds=None)
+        cache.put(_TRACK.artist, _TRACK.title, {"title": "Stale", "extra": "x"})
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=_deezer_album())
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+
+        meta = metadata.fetch_metadata(_TRACK, cache)
+
+        assert meta.album == "Random Access Memories"
+
+
 class _FakeResponse:
     def __init__(self, json_data: dict) -> None:
         self._json = json_data
@@ -294,7 +356,6 @@ class _FakeResponse:
 
     def json(self) -> dict:
         return self._json
-
 
 def _patch_deezer(
     monkeypatch: pytest.MonkeyPatch,

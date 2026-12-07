@@ -11,12 +11,16 @@ covers for the other when it has no match.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
+from typing import TYPE_CHECKING
 
 import musicbrainzngs
 import requests
 
 from app.core.models import Track
+
+if TYPE_CHECKING:
+    from app.core.cache import MetadataCache
 
 logger = logging.getLogger(__name__)
 
@@ -48,21 +52,33 @@ class TrackMetadata:
     cover_url: str | None = None
 
 
-def fetch_metadata(track: Track) -> TrackMetadata:
+_METADATA_FIELDS = frozenset(field.name for field in fields(TrackMetadata))
+
+
+def fetch_metadata(track: Track, cache: MetadataCache | None = None) -> TrackMetadata:
     """Fetch metadata for a track, cross-checking Deezer and MusicBrainz.
 
     Deezer wins for the artist name, album and cover art (its search returns the
     released display name), MusicBrainz for the original release year and genre.
     Missing fields fall back to the other source and finally to the values
     resolved from the user's input.
+
+    When `cache` is provided, a stored result for the same artist/title is
+    returned without any network call, and a fresh result is stored afterwards.
+    A lookup where both sources missed is *not* cached, so it can be retried.
     """
+    if cache is not None:
+        stored = _metadata_from_dict(cache.get(track.artist, track.title))
+        if stored is not None:
+            return stored
+
     deezer = _from_deezer(track)
     brainz = _from_musicbrainz(track, album=deezer.album if deezer else None)
 
     dz = deezer or TrackMetadata()
     mb = brainz or TrackMetadata()
 
-    return TrackMetadata(
+    result = TrackMetadata(
         title=_first(mb.title, dz.title, track.title),
         artist=_first(dz.artist, mb.artist, track.artist),
         album=_first(dz.album, mb.album),
@@ -70,6 +86,18 @@ def fetch_metadata(track: Track) -> TrackMetadata:
         genre=_first(mb.genre, dz.genre),
         cover_url=_first(dz.cover_url, mb.cover_url),
     )
+
+    if cache is not None and (deezer is not None or brainz is not None):
+        cache.put(track.artist, track.title, asdict(result))
+
+    return result
+
+
+def _metadata_from_dict(data: dict | None) -> TrackMetadata | None:
+    """Rebuild cached metadata, ignoring payloads that no longer fit the schema."""
+    if not data or set(data) - _METADATA_FIELDS:
+        return None
+    return TrackMetadata(**data)
 
 
 def _from_deezer(track: Track) -> TrackMetadata | None:

@@ -28,6 +28,11 @@ def make_settings() -> Callable[..., Settings]:
             "progress_update_interval_seconds": 0.0,
             "rate_limit_max_jobs": 10,
             "rate_limit_window_seconds": 3600.0,
+            # Caching off by default so unit tests never touch the disk cache;
+            # tests that exercise it opt in with an explicit `cache_dir`.
+            "cache_enabled": False,
+            "cache_ttl_days": 30,
+            "cache_dir": Path("data") / "cache",
         }
         values.update(overrides)
         return Settings(**values)  # type: ignore[arg-type]

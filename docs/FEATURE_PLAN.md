@@ -27,6 +27,7 @@ The remaining ideas are tracked in the "Future Improvements" section of the
 1. **#2 Job queue + progress** — touches the delivery path: bounds concurrency,
    serializes per user and reports staged progress. *(implemented)*
 2. **#1 Caching** — self-contained, immediately reduces latency and API pressure.
+   *(implemented)*
 3. **#4 Selection state + `/cancel`** — bot-layer only, builds on #2.
 4. **#6 Richer tags** and **#7 Filename scheme** — output quality, independent.
 5. **#12 Health/status** — deferred; see the metric assessment in its section.
@@ -117,6 +118,10 @@ Spotify, plus scheme normalisation on dispatch.
 ---
 
 ## #1 — Metadata and cover caching
+
+> **Status:** implemented (branch `metadata-cache`). The on-disk stores, the TTL,
+> the wiring into `fetch_metadata`/`_download_cover` and the config match the
+> design below; the opt-in cached-MP3 short-circuit is deliberately left out.
 
 **Goal.** Stop re-querying Deezer, MusicBrainz and the Cover Art Archive for
 tracks already looked up. Reduce latency, API pressure and occasional rate
