@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from dataclasses import dataclass
 
 from requests import RequestException
 from telegram import Update
@@ -12,12 +14,12 @@ from telegram.ext import ContextTypes
 from yt_dlp.utils import DownloadError
 
 from app.bot import jobs
-from app.bot.keyboards import build_candidates_keyboard, parse_pick_callback
+from app.bot.keyboards import build_candidates_keyboard, parse_callback
 from app.config import Settings, get_settings
 from app.core.models import Candidate, Source, Track
 from app.core.ratelimit import RateLimiter
 from app.core.resolver import resolve_input
-from app.core.youtube import build_query, search
+from app.core.youtube import DEFAULT_SEARCH_LIMIT, build_query, search
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +28,7 @@ logger = logging.getLogger(__name__)
 _RESOLVE_ERRORS = (RequestException, DownloadError, RuntimeError)
 _SEARCH_ERRORS = (DownloadError, RuntimeError)
 
-_CANDIDATES_KEY = "candidates"
-_TRACK_KEY = "track"
+_SELECTION_KEY = "selection"
 _RATE_LIMITER_KEY = "rate_limiter"
 
 WELCOME_TEXT = (
@@ -50,6 +51,7 @@ HELP_TEXT = (
     "Commands:\n"
     "/start - show the welcome message\n"
     "/help - show this help\n"
+    "/cancel - drop the current list of matches\n"
     "/id - show your Telegram id and username\n\n"
     "Note: the public Telegram Bot API caps uploads at 50 MB."
 )
@@ -66,6 +68,7 @@ NO_RESULTS_TEXT = "I could not find anything on YouTube for that."
 EXPIRED_SELECTION_TEXT = (
     "That selection is no longer available. Send the song again for a fresh list."
 )
+SELECTION_CANCELLED_TEXT = "Cleared. Send a song when you want to try again."
 PREPARING_TEXT = "Downloading, converting and tagging the MP3..."
 RATE_LIMITED_TEXT = (
     "You've reached the request limit for now. Please wait a bit before "
@@ -92,6 +95,61 @@ def _is_authorized(update: Update, settings: Settings) -> bool:
 
     username = (user.username or "").lstrip("@").lower()
     return bool(settings.allowed_usernames) and username in settings.allowed_usernames
+
+
+@dataclass
+class _Selection:
+    """A pending candidate list the user can still pick from."""
+
+    track: Track
+    candidates: list[Candidate]
+    created_at: float
+    limit: int
+    message_id: int | None = None
+
+
+def _now() -> float:
+    """Wall-clock timestamp; kept as a seam so tests can control expiry."""
+    return time.time()
+
+
+def _store_selection(
+    context: ContextTypes.DEFAULT_TYPE,
+    track: Track,
+    candidates: list[Candidate],
+    *,
+    limit: int,
+    message_id: int | None,
+) -> None:
+    """Remember the candidates so a later button press can resolve them."""
+    context.user_data[_SELECTION_KEY] = _Selection(
+        track=track,
+        candidates=candidates,
+        created_at=_now(),
+        limit=limit,
+        message_id=message_id,
+    )
+
+
+def _get_selection(
+    context: ContextTypes.DEFAULT_TYPE, settings: Settings
+) -> _Selection | None:
+    """Return the user's pending selection, dropping it once it has expired."""
+    user_data = context.user_data or {}
+    selection = user_data.get(_SELECTION_KEY)
+    if selection is None:
+        return None
+
+    ttl_seconds = settings.selection_ttl_minutes * 60
+    if ttl_seconds > 0 and _now() - selection.created_at > ttl_seconds:
+        user_data.pop(_SELECTION_KEY, None)
+        return None
+    return selection
+
+
+def _clear_selection(context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Forget any pending selection for this user."""
+    (context.user_data or {}).pop(_SELECTION_KEY, None)
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -125,6 +183,16 @@ async def id_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     await update.message.reply_text(
         f"Your Telegram id: {user.id}\nYour username: {username}"
     )
+
+
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the /cancel command: drop any pending candidate list."""
+    if not _is_authorized(update, get_settings()):
+        await update.message.reply_text(PRIVATE_BOT_TEXT)
+        return
+
+    _clear_selection(context)
+    await update.message.reply_text(SELECTION_CANCELLED_TEXT)
 
 
 def _format_candidates_prompt(track: Track, candidates: list[Candidate]) -> str:
@@ -177,11 +245,16 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text(NO_RESULTS_TEXT)
         return
 
-    context.user_data[_TRACK_KEY] = track
-    context.user_data[_CANDIDATES_KEY] = candidates
-    await update.message.reply_text(
+    prompt = await update.message.reply_text(
         _format_candidates_prompt(track, candidates),
         reply_markup=build_candidates_keyboard(candidates),
+    )
+    _store_selection(
+        context,
+        track,
+        candidates,
+        limit=DEFAULT_SEARCH_LIMIT,
+        message_id=getattr(prompt, "message_id", None),
     )
 
 
@@ -197,7 +270,7 @@ async def _start_direct_build(
 
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle the inline button the user presses to pick a search result."""
+    """Handle an inline button press: pick a match, show more, or cancel."""
     query = update.callback_query
     if query is None:
         return
@@ -209,16 +282,27 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await query.message.reply_text(PRIVATE_BOT_TEXT)
         return
 
-    state = context.user_data or {}
-    track = state.get(_TRACK_KEY)
-    candidates = state.get(_CANDIDATES_KEY) or []
-    index = parse_pick_callback(query.data or "")
+    action, index = parse_callback(query.data or "")
+    if action == "cancel":
+        _clear_selection(context)
+        # Editing the text also drops the inline keyboard.
+        await query.edit_message_text(SELECTION_CANCELLED_TEXT)
+        return
+    if action == "more":
+        await _show_more_matches(update, context, settings)
+        return
 
-    if track is None or index is None or not 0 <= index < len(candidates):
+    selection = _get_selection(context, settings)
+    if (
+        action != "pick"
+        or index is None
+        or selection is None
+        or not 0 <= index < len(selection.candidates)
+    ):
         await query.message.reply_text(EXPIRED_SELECTION_TEXT)
         return
 
-    candidate = candidates[index]
+    candidate = selection.candidates[index]
     logger.info("User %s selected %s", update.effective_user.id, candidate.url)
 
     if not _get_limiter(context, settings).allow(update.effective_user.id):
@@ -229,7 +313,47 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.edit_message_text(f"Selected: {candidate.title}")
     status = await query.message.reply_text(PREPARING_TEXT)
     _get_runner(context, settings).spawn(
-        update.effective_user.id, status, query.message, track, candidate
+        update.effective_user.id, status, query.message, selection.track, candidate
+    )
+
+
+async def _show_more_matches(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, settings: Settings
+) -> None:
+    """Re-run the search with a larger limit and replace the candidate list."""
+    query = update.callback_query
+    selection = _get_selection(context, settings)
+    if selection is None:
+        await query.message.reply_text(EXPIRED_SELECTION_TEXT)
+        return
+
+    new_limit = selection.limit * 2
+    try:
+        candidates = await asyncio.to_thread(
+            search, build_query(selection.track), new_limit
+        )
+    except _SEARCH_ERRORS:
+        logger.exception("YouTube search failed while showing more matches")
+        await query.message.reply_text(SEARCH_FAILED_TEXT)
+        return
+
+    if not candidates:
+        await query.message.reply_text(NO_RESULTS_TEXT)
+        return
+    if candidates == selection.candidates:
+        # Nothing new; skip the edit that would raise "message is not modified".
+        return
+
+    _store_selection(
+        context,
+        selection.track,
+        candidates,
+        limit=new_limit,
+        message_id=selection.message_id,
+    )
+    await query.edit_message_text(
+        _format_candidates_prompt(selection.track, candidates),
+        reply_markup=build_candidates_keyboard(candidates),
     )
 
 

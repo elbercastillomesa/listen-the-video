@@ -28,6 +28,7 @@ def make_settings() -> Callable[..., Settings]:
             "progress_update_interval_seconds": 0.0,
             "rate_limit_max_jobs": 10,
             "rate_limit_window_seconds": 3600.0,
+            "selection_ttl_minutes": 10,
         }
         values.update(overrides)
         return Settings(**values)  # type: ignore[arg-type]
