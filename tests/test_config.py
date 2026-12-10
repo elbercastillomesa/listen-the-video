@@ -32,6 +32,8 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("RATE_LIMIT_MAX_JOBS", "5")
     monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "60")
     monkeypatch.setenv("SELECTION_TTL_MINUTES", "7")
+    monkeypatch.setenv("ENABLE_LYRICS", "false")
+    monkeypatch.setenv("LRCLIB_TIMEOUT", "20")
 
     settings = config.get_settings()
 
@@ -47,6 +49,8 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.rate_limit_max_jobs == 5
     assert settings.rate_limit_window_seconds == 60.0
     assert settings.selection_ttl_minutes == 7
+    assert settings.enable_lyrics is False
+    assert settings.lrclib_timeout == 20.0
 
 
 def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,6 +67,8 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RATE_LIMIT_MAX_JOBS", raising=False)
     monkeypatch.delenv("RATE_LIMIT_WINDOW_SECONDS", raising=False)
     monkeypatch.delenv("SELECTION_TTL_MINUTES", raising=False)
+    monkeypatch.delenv("ENABLE_LYRICS", raising=False)
+    monkeypatch.delenv("LRCLIB_TIMEOUT", raising=False)
 
     settings = config.get_settings()
 
@@ -77,6 +83,8 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.rate_limit_max_jobs == 10
     assert settings.rate_limit_window_seconds == 3600.0
     assert settings.selection_ttl_minutes == 10
+    assert settings.enable_lyrics is True
+    assert settings.lrclib_timeout == 15.0
 
 
 def test_raises_when_token_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,4 +195,24 @@ def test_raises_when_selection_ttl_is_negative(
     monkeypatch.setenv("SELECTION_TTL_MINUTES", "-1")
 
     with pytest.raises(RuntimeError, match="SELECTION_TTL_MINUTES"):
+        config.get_settings()
+
+
+def test_raises_when_lrclib_timeout_is_not_positive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("LRCLIB_TIMEOUT", "0")
+
+    with pytest.raises(RuntimeError, match="LRCLIB_TIMEOUT"):
+        config.get_settings()
+
+
+def test_raises_when_enable_lyrics_is_not_a_boolean(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("ENABLE_LYRICS", "maybe")
+
+    with pytest.raises(RuntimeError, match="ENABLE_LYRICS"):
         config.get_settings()

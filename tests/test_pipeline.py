@@ -60,7 +60,9 @@ class TestBuildMp3:
         monkeypatch.setattr(pipeline, "download_audio", fake_download)
         monkeypatch.setattr(pipeline, "convert_to_mp3", _fake_convert)
         monkeypatch.setattr(pipeline, "identify", _uncertain_identify)
-        monkeypatch.setattr(pipeline, "fetch_metadata", lambda track: TrackMetadata())
+        monkeypatch.setattr(
+            pipeline, "fetch_metadata", lambda track, **kwargs: TrackMetadata()
+        )
         monkeypatch.setattr(pipeline, "tag_mp3", lambda path, meta: None)
 
         pipeline.build_mp3(_TRACK, _CANDIDATE, _settings(make_settings, tmp_path))
@@ -83,7 +85,9 @@ class TestBuildMp3:
         monkeypatch.setattr(pipeline, "download_audio", _fake_download)
         monkeypatch.setattr(pipeline, "convert_to_mp3", fake_convert)
         monkeypatch.setattr(pipeline, "identify", _uncertain_identify)
-        monkeypatch.setattr(pipeline, "fetch_metadata", lambda track: TrackMetadata())
+        monkeypatch.setattr(
+            pipeline, "fetch_metadata", lambda track, **kwargs: TrackMetadata()
+        )
         monkeypatch.setattr(pipeline, "tag_mp3", lambda path, meta: None)
         settings = _settings(make_settings, tmp_path, mp3_bitrate="128k")
 
@@ -116,7 +120,7 @@ class TestBuildMp3:
             url="https://youtu.be/x",
         )
 
-        def fake_fetch(track: Track) -> TrackMetadata:
+        def fake_fetch(track: Track, **kwargs: object) -> TrackMetadata:
             seen.append(track)
             return TrackMetadata()
 
@@ -141,7 +145,7 @@ class TestBuildMp3:
     ) -> None:
         seen: list[Track] = []
 
-        def fake_fetch(track: Track) -> TrackMetadata:
+        def fake_fetch(track: Track, **kwargs: object) -> TrackMetadata:
             seen.append(track)
             return TrackMetadata()
 
@@ -162,7 +166,7 @@ class TestBuildMp3:
     ) -> None:
         seen: list[Track] = []
 
-        def fake_fetch(track: Track) -> TrackMetadata:
+        def fake_fetch(track: Track, **kwargs: object) -> TrackMetadata:
             seen.append(track)
             return TrackMetadata()
 
@@ -192,7 +196,7 @@ class TestBuildMp3:
     ) -> None:
         seen: list[Track] = []
 
-        def fake_fetch(track: Track) -> TrackMetadata:
+        def fake_fetch(track: Track, **kwargs: object) -> TrackMetadata:
             seen.append(track)
             return TrackMetadata()
 
@@ -224,7 +228,9 @@ class TestBuildMp3:
         monkeypatch.setattr(pipeline, "download_audio", _fake_download)
         monkeypatch.setattr(pipeline, "convert_to_mp3", _fake_convert)
         monkeypatch.setattr(pipeline, "identify", fake_identify)
-        monkeypatch.setattr(pipeline, "fetch_metadata", lambda track: TrackMetadata())
+        monkeypatch.setattr(
+            pipeline, "fetch_metadata", lambda track, **kwargs: TrackMetadata()
+        )
         monkeypatch.setattr(pipeline, "tag_mp3", lambda path, meta: None)
 
         pipeline.build_mp3(
@@ -311,7 +317,9 @@ class TestBuildMp3:
         monkeypatch.setattr(pipeline, "download_audio", fake_download)
         monkeypatch.setattr(pipeline, "convert_to_mp3", _fake_convert)
         monkeypatch.setattr(pipeline, "identify", _uncertain_identify)
-        monkeypatch.setattr(pipeline, "fetch_metadata", lambda track: TrackMetadata())
+        monkeypatch.setattr(
+            pipeline, "fetch_metadata", lambda track, **kwargs: TrackMetadata()
+        )
         monkeypatch.setattr(pipeline, "tag_mp3", lambda path, meta: None)
 
         def report(progress: Progress) -> None:
@@ -322,6 +330,30 @@ class TestBuildMp3:
         )
 
         assert seen == [report]
+
+
+    def test_forwards_the_lyrics_settings_to_the_metadata_lookup(
+        self, monkeypatch: pytest.MonkeyPatch, make_settings: Callable[..., Settings],
+        tmp_path: Path,
+    ) -> None:
+        seen: dict[str, object] = {}
+
+        def fake_fetch(track: Track, **kwargs: object) -> TrackMetadata:
+            seen.update(kwargs)
+            return TrackMetadata()
+
+        monkeypatch.setattr(pipeline, "download_audio", _fake_download)
+        monkeypatch.setattr(pipeline, "convert_to_mp3", _fake_convert)
+        monkeypatch.setattr(pipeline, "identify", _uncertain_identify)
+        monkeypatch.setattr(pipeline, "fetch_metadata", fake_fetch)
+        monkeypatch.setattr(pipeline, "tag_mp3", lambda path, meta: None)
+        settings = _settings(
+            make_settings, tmp_path, enable_lyrics=False, lrclib_timeout=3.0
+        )
+
+        pipeline.build_mp3(_TRACK, _CANDIDATE, settings)
+
+        assert seen == {"enable_lyrics": False, "lyrics_timeout": 3.0}
 
 
 class TestCleanup:
@@ -381,7 +413,7 @@ def _patch_steps(
         target.touch()
         return target
 
-    def fake_fetch(track: Track) -> TrackMetadata:
+    def fake_fetch(track: Track, **kwargs: object) -> TrackMetadata:
         calls.append("metadata")
         return metadata
 

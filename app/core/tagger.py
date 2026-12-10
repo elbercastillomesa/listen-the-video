@@ -20,6 +20,7 @@ from mutagen.id3 import (
     TPOS,
     TRCK,
     TSRC,
+    USLT,
 )
 from mutagen.id3 import Frame
 
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 _COVER_TYPE = 3  # ID3 attached picture type: front cover.
 _DEFAULT_COVER_MIME = "image/jpeg"
+_LYRICS_LANG = "eng"
 
 
 def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
@@ -48,6 +50,12 @@ def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
     _set_text(tags, TSRC, metadata.isrc)
     _set_text(tags, TDRC, metadata.date)
     _set_text(tags, TCON, _normalize_genre(metadata.genre))
+
+    if metadata.lyrics:
+        tags.setall(
+            "USLT",
+            [USLT(encoding=3, lang=_LYRICS_LANG, desc="", text=metadata.lyrics)],
+        )
 
     if metadata.cover_url:
         cover = _download_cover(metadata.cover_url)
