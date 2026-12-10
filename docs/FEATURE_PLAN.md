@@ -30,7 +30,7 @@ The remaining ideas are tracked in the "Future Improvements" section of the
 3. **#4 Selection state + `/cancel`** — bot-layer only, builds on #2.
    *(implemented)*
 4. **#6 Richer tags** and **#7 Filename scheme** — output quality, independent.
-   *(#7 done; #6 stages 1–2 done, stage 3 pending)*
+   *(both done)*
 5. **#12 Health/status** — deferred; see the metric assessment in its section.
 6. **YouTube-link fast path** — bot-layer only; a YouTube link builds directly
    instead of showing the picker. *(implemented)*
@@ -331,8 +331,8 @@ increases the result count).
 
 ## #6 — Richer tags
 
-> **Status:** in progress, split into three stages (branch `tags-numbering`
-> for stage 1, `tags-isrc-composer` for stage 2).
+> **Status:** implemented, in three stages (branch `tags-numbering` for stage 1,
+> `tags-isrc-composer` for stage 2, `tags-lyrics` for stage 3).
 > **Stage 1 (numbering & album artist) — implemented**: `track_number`,
 > `total_tracks`, `disc_number` and `album_artist` come from Deezer and are
 > written as `TRCK`/`TPOS`/`TPE2`.
@@ -340,7 +340,10 @@ increases the result count).
 > from Deezer first (track `isrc`, album `contributors` with a composer role)
 > and fall back to MusicBrainz (`isrc-list`, composer artist-relations), written
 > as `TSRC`/`TCOM`; the genre is trimmed and title-cased before tagging.
-> Stage 3 (lyrics) is not started yet.
+> **Stage 3 (lyrics) — implemented**: plain lyrics are fetched from LRCLIB and
+> written as a `USLT` frame, gated by `ENABLE_LYRICS` (default `true`) with
+> `LRCLIB_TIMEOUT` for the request; a missing track (404) or any other failure
+> simply skips lyrics.
 
 **Goal.** Write a more complete ID3v2.3 set so players show correct ordering,
 album artist, composer, ISRC and (optionally) lyrics.

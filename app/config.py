@@ -37,6 +37,20 @@ def _get_optional_float(name: str) -> float | None:
         raise RuntimeError(f"{name} must be a number, got {raw!r}.") from exc
 
 
+def _get_optional_bool(name: str) -> bool | None:
+    """Read an optional boolean environment variable."""
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return None
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError(
+        f"{name} must be a boolean (true/false), got {raw!r}."
+    )
+
+
 def _get_user_ids() -> frozenset[int] | None:
     """Read the allowed Telegram user ids.
 
@@ -92,6 +106,8 @@ class Settings:
     rate_limit_max_jobs: int
     rate_limit_window_seconds: float
     selection_ttl_minutes: int
+    enable_lyrics: bool
+    lrclib_timeout: float
 
 
 @lru_cache(maxsize=1)
@@ -145,6 +161,14 @@ def get_settings() -> Settings:
             f"SELECTION_TTL_MINUTES must be zero or greater, got {selection_ttl_minutes}."
         )
 
+    lrclib_timeout = _get_optional_float("LRCLIB_TIMEOUT")
+    if lrclib_timeout is not None and lrclib_timeout <= 0:
+        raise RuntimeError(
+            f"LRCLIB_TIMEOUT must be greater than zero, got {lrclib_timeout}."
+        )
+
+    enable_lyrics = _get_optional_bool("ENABLE_LYRICS")
+
     return Settings(
         telegram_bot_token=token,
         allowed_user_ids=_get_user_ids(),
@@ -167,4 +191,6 @@ def get_settings() -> Settings:
         selection_ttl_minutes=(
             selection_ttl_minutes if selection_ttl_minutes is not None else 10
         ),
+        enable_lyrics=enable_lyrics if enable_lyrics is not None else True,
+        lrclib_timeout=lrclib_timeout if lrclib_timeout is not None else 15.0,
     )

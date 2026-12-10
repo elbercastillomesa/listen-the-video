@@ -64,6 +64,15 @@ class TestTagMp3:
         tags = ID3(path)
         assert str(tags["TCON"]) == "Electronic"
 
+    def test_writes_lyrics(self, tmp_path: Path) -> None:
+        path = _make_mp3(tmp_path)
+
+        tagger.tag_mp3(path, TrackMetadata(title="Song", lyrics="Line one\nLine two"))
+
+        frames = ID3(path).getall("USLT")
+        assert len(frames) == 1
+        assert frames[0].text == "Line one\nLine two"
+
     def test_writes_bare_track_number_without_a_total(self, tmp_path: Path) -> None:
         path = _make_mp3(tmp_path)
 
@@ -86,6 +95,7 @@ class TestTagMp3:
         assert "TPE2" not in tags
         assert "TCOM" not in tags
         assert "TSRC" not in tags
+        assert "USLT" not in tags
 
     def test_embeds_cover_art(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -61,7 +61,11 @@ def build_mp3(
         mp3 = convert_to_mp3(source, settings.mp3_bitrate, dest_dir=work_dir)
         enriched = _enrich_track(track, candidate)
         identified = _identify_track(enriched)
-        metadata = fetch_metadata(identified)
+        metadata = fetch_metadata(
+            identified,
+            enable_lyrics=settings.enable_lyrics,
+            lyrics_timeout=settings.lrclib_timeout,
+        )
         on_progress(Progress(Stage.TAGGING))
         tag_mp3(mp3, metadata)
         mp3 = _rename(mp3, metadata, identified, settings.output_filename_template)

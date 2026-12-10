@@ -33,7 +33,8 @@ Intended flow:
 5. It converts the audio to **MP3 320 kbps** (`ffmpeg`).
 6. It fetches metadata and cover art (MusicBrainz, Cover Art Archive, Deezer).
 7. It writes ID3 tags — title, artist, album artist, track/disc number, album,
-   composer, ISRC, year and genre — and embeds the cover art (`mutagen`).
+   composer, ISRC, year and genre — embeds the cover art and, when available,
+   embeds plain lyrics from LRCLIB (`mutagen`).
 8. It sends the MP3 back to the user in the Telegram chat.
 
 While a track is being prepared, a status message reports the current stage
@@ -42,7 +43,8 @@ bounds how many run at once and a user's own jobs run one after another.
 
 A list of matches stays usable for `SELECTION_TTL_MINUTES` (default 10). The
 buttons under it let you **show more** results or **cancel** the list, and the
-`/cancel` command clears it from anywhere.
+`/cancel` command clears it from anywhere. Lyrics are fetched unless
+`ENABLE_LYRICS` is set to `false`.
 
 ## Status
 
@@ -163,8 +165,8 @@ suite is deterministic and runs offline.
 | `tests/test_matching.py` | Fuzzy artist/title identity resolution, including inverted input. |
 | `tests/test_youtube.py` | YouTube search and audio download (yt-dlp mocked). |
 | `tests/test_converter.py` | MP3 conversion with ffmpeg (subprocess mocked). |
-| `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked), incl. track numbering, album artist, composer and ISRC. |
-| `tests/test_tagger.py` | ID3 tagging (incl. `TRCK`/`TPOS`/`TPE2`/`TCOM`/`TSRC` and genre normalization) and cover art embedding with mutagen. |
+| `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked), incl. track numbering, album artist, composer, ISRC and LRCLIB lyrics. |
+| `tests/test_tagger.py` | ID3 tagging (incl. `TRCK`/`TPOS`/`TPE2`/`TCOM`/`TSRC`/`USLT` and genre normalization) and cover art embedding with mutagen. |
 | `tests/test_keyboards.py` | Candidate buttons, the Show more/Cancel actions, and callback parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
@@ -191,10 +193,6 @@ Ideas not yet scheduled. The ones under active planning live in
 
 ### Features
 
-- **Embedded lyrics**: fetch lyrics (e.g. from LRCLIB) and store them inside the
-  MP3 as an `USLT` frame, so players that surface embedded lyrics — such as
-  Musicolet — display them without a separate `.lrc` file. Detailed under
-  "Richer tags" in [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md).
 - **Album / playlist batch mode**: given a Spotify album or playlist link, resolve
   every track and deliver them as a ZIP (or sequentially), respecting the 50 MB
   Telegram upload cap per file.

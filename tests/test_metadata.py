@@ -229,6 +229,68 @@ class TestFetchMetadata:
         assert meta.isrc == "USUM71301837"
         assert meta.composer == "Thomas Bangalter"
 
+    def test_fetches_plain_lyrics_from_lrclib(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        calls = _patch_deezer(
+            monkeypatch,
+            search=[_deezer_item()],
+            album=_deezer_album(),
+            lyrics={"plainLyrics": "  We're up all night to get lucky  "},
+        )
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.lyrics == "We're up all night to get lucky"
+        lrclib = [call for call in calls if call["url"] == metadata.LRCLIB_URL]
+        assert lrclib[0]["params"] == {
+            "track_name": "Instant Crush",
+            "artist_name": "Daft Punk",
+        }
+
+    def test_omits_lyrics_when_lrclib_has_none(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(
+            monkeypatch, search=[_deezer_item()], album=_deezer_album(), lyrics={}
+        )
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.lyrics is None
+
+    def test_skips_lrclib_when_lyrics_are_disabled(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        calls = _patch_deezer(
+            monkeypatch,
+            search=[_deezer_item()],
+            album=_deezer_album(),
+            lyrics={"plainLyrics": "la"},
+        )
+
+        meta = metadata.fetch_metadata(_TRACK, enable_lyrics=False)
+
+        assert meta.lyrics is None
+        assert all(call["url"] != metadata.LRCLIB_URL for call in calls)
+
+    def test_tolerates_a_lrclib_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(
+            monkeypatch,
+            search=[_deezer_item()],
+            album=_deezer_album(),
+            lyrics_error=metadata.requests.HTTPError("404"),
+        )
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.lyrics is None
+        assert meta.title == "Instant Crush"
+
     def test_queries_deezer_with_plain_text(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -442,12 +504,18 @@ def _patch_deezer(
     *,
     search: list[dict] | None = None,
     album: dict | None = None,
+    lyrics: dict | None = None,
     error: Exception | None = None,
+    lyrics_error: Exception | None = None,
 ) -> list[dict]:
     calls: list[dict] = []
 
     def fake_get(url: str, params: dict, **_kwargs: object) -> _FakeResponse:
         calls.append({"url": url, "params": params})
+        if url == metadata.LRCLIB_URL:
+            if lyrics_error is not None:
+                raise lyrics_error
+            return _FakeResponse(lyrics if lyrics is not None else {})
         if error is not None:
             raise error
         if "/album/" in url:

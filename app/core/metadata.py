@@ -30,7 +30,9 @@ COVER_ART_GROUP_URL = (
 )
 DEEZER_SEARCH_URL = "https://api.deezer.com/search"
 DEEZER_ALBUM_URL = "https://api.deezer.com/album/{album_id}"
+LRCLIB_URL = "https://lrclib.net/api/get"
 
+LRCLIB_TIMEOUT = 15
 _REQUEST_TIMEOUT = 15
 
 musicbrainzngs.set_useragent(_APP_NAME, _APP_VERSION, _CONTACT)
@@ -52,15 +54,24 @@ class TrackMetadata:
     date: str | None = None
     genre: str | None = None
     cover_url: str | None = None
+    lyrics: str | None = None
 
 
-def fetch_metadata(track: Track) -> TrackMetadata:
+def fetch_metadata(
+    track: Track,
+    *,
+    enable_lyrics: bool = True,
+    lyrics_timeout: float = LRCLIB_TIMEOUT,
+) -> TrackMetadata:
     """Fetch metadata for a track, cross-checking Deezer and MusicBrainz.
 
     Deezer wins for the artist name, album and cover art (its search returns the
     released display name), MusicBrainz for the original release year and genre.
     Missing fields fall back to the other source and finally to the values
     resolved from the user's input.
+
+    When ``enable_lyrics`` is set, plain lyrics are also fetched from LRCLIB;
+    they are best-effort and never fail the lookup.
     """
     deezer = _from_deezer(track)
     brainz = _from_musicbrainz(track, album=deezer.album if deezer else None)
@@ -68,9 +79,13 @@ def fetch_metadata(track: Track) -> TrackMetadata:
     dz = deezer or TrackMetadata()
     mb = brainz or TrackMetadata()
 
+    title = _first(mb.title, dz.title, track.title)
+    artist = _first(dz.artist, mb.artist, track.artist)
+    lyrics = _fetch_lyrics(title, artist, lyrics_timeout) if enable_lyrics else None
+
     return TrackMetadata(
-        title=_first(mb.title, dz.title, track.title),
-        artist=_first(dz.artist, mb.artist, track.artist),
+        title=title,
+        artist=artist,
         album_artist=dz.album_artist,
         album=_first(dz.album, mb.album),
         composer=_first(dz.composer, mb.composer),
@@ -81,6 +96,7 @@ def fetch_metadata(track: Track) -> TrackMetadata:
         date=_first(mb.date, dz.date),
         genre=_first(mb.genre, dz.genre),
         cover_url=_first(dz.cover_url, mb.cover_url),
+        lyrics=lyrics,
     )
 
 
@@ -213,6 +229,28 @@ def _deezer_get(url: str, params: dict) -> dict | None:
     except (requests.RequestException, ValueError) as exc:
         logger.warning("Deezer request failed (%s): %s", url, exc)
         return None
+
+
+def _fetch_lyrics(title: str | None, artist: str | None, timeout: float) -> str | None:
+    """Fetch plain lyrics from LRCLIB, or None when there are none.
+
+    LRCLIB answers 404 for unknown tracks and the request can fail for any other
+    reason; both are treated as "no lyrics" so a build never fails.
+    """
+    if not title or not artist:
+        return None
+
+    params = {"track_name": title, "artist_name": artist}
+    try:
+        response = requests.get(LRCLIB_URL, params=params, timeout=timeout)
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("LRCLIB lookup failed for %r by %r: %s", title, artist, exc)
+        return None
+
+    lyrics = (payload.get("plainLyrics") or "").strip()
+    return lyrics or None
 
 
 def _match_deezer_item(items: list[dict], artist: str | None) -> dict | None:

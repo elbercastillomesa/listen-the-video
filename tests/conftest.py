@@ -29,6 +29,8 @@ def make_settings() -> Callable[..., Settings]:
             "rate_limit_max_jobs": 10,
             "rate_limit_window_seconds": 3600.0,
             "selection_ttl_minutes": 10,
+            "enable_lyrics": True,
+            "lrclib_timeout": 15.0,
         }
         values.update(overrides)
         return Settings(**values)  # type: ignore[arg-type]
