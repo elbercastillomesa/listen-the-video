@@ -30,7 +30,7 @@ The remaining ideas are tracked in the "Future Improvements" section of the
 3. **#4 Selection state + `/cancel`** — bot-layer only, builds on #2.
    *(implemented)*
 4. **#6 Richer tags** and **#7 Filename scheme** — output quality, independent.
-   *(#7 done; #6 stage 1 done, stages 2–3 pending)*
+   *(#7 done; #6 stages 1–2 done, stage 3 pending)*
 5. **#12 Health/status** — deferred; see the metric assessment in its section.
 6. **YouTube-link fast path** — bot-layer only; a YouTube link builds directly
    instead of showing the picker. *(implemented)*
@@ -331,11 +331,16 @@ increases the result count).
 
 ## #6 — Richer tags
 
-> **Status:** in progress, split into three stages (branch `tags-numbering`).
+> **Status:** in progress, split into three stages (branch `tags-numbering`
+> for stage 1, `tags-isrc-composer` for stage 2).
 > **Stage 1 (numbering & album artist) — implemented**: `track_number`,
 > `total_tracks`, `disc_number` and `album_artist` come from Deezer and are
-> written as `TRCK`/`TPOS`/`TPE2`. Stages 2 (ISRC + composer) and 3 (lyrics) are
-> not started yet.
+> written as `TRCK`/`TPOS`/`TPE2`.
+> **Stage 2 (ISRC + composer) — implemented**: `isrc` and `composer` are read
+> from Deezer first (track `isrc`, album `contributors` with a composer role)
+> and fall back to MusicBrainz (`isrc-list`, composer artist-relations), written
+> as `TSRC`/`TCOM`; the genre is trimmed and title-cased before tagging.
+> Stage 3 (lyrics) is not started yet.
 
 **Goal.** Write a more complete ID3v2.3 set so players show correct ordering,
 album artist, composer, ISRC and (optionally) lyrics.
@@ -347,12 +352,14 @@ album artist, composer, ISRC and (optionally) lyrics.
   `isrc`, `lyrics` (all optional).
 - Sources:
   - Deezer track: `track_position`, `disk_number`, `isrc`; album: `nb_tracks`,
-    `artist.name` (album artist).
-  - MusicBrainz recording: `isrc-list` for ISRC, existing tag-list for genre.
+    `artist.name` (album artist), `contributors` with a composer role (composer).
+  - MusicBrainz recording: `isrc-list` for ISRC, artist-relations of type
+    `composer` for the composer, existing tag-list for genre.
   - Lyrics: add **LRCLIB** (`https://lrclib.net/api/get`), free and key-less;
     stored as plain lyrics. Gate behind `ENABLE_LYRICS` (default `true`).
 - Merge order in [`fetch_metadata`](../app/core/metadata.py#L63) stays
-  Deezer-first for album/track fields, MusicBrainz-first for date/genre.
+  Deezer-first for album/track fields (including composer and ISRC),
+  MusicBrainz-first for date/genre.
 - Tagger ([`tagger.py`](../app/core/tagger.py#L20)) writes the new frames:
   `TRCK` (`n/total`), `TPOS` (`n/total`), `TPE2`, `TCOM`, `TSRC`, `USLT`.
 - Light genre normalization (trim, title case, drop empties) before tagging.
