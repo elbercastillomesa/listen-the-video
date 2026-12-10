@@ -11,8 +11,10 @@ from app.core.models import Track
 _TRACK = Track(title="Instant Crush", artist="Daft Punk")
 
 _STUDIO_RECORDING = {
+    "id": "rec-1",
     "title": "Instant Crush",
     "artist-credit-phrase": "Daft Punk",
+    "isrc-list": ["GBZZZ1300001"],
     "tag-list": [{"name": "electronic", "count": 2}],
     "release-list": [
         {
@@ -43,6 +45,7 @@ def _deezer_item(**overrides: object) -> dict:
             "title": "Random Access Memories",
             "cover_xl": "https://cdn.deezer.com/cover.jpg",
         },
+        "isrc": "USUM71301837",
         "track_position": 3,
         "disk_number": 1,
         "release_date": None,
@@ -58,6 +61,10 @@ def _deezer_album(**overrides: object) -> dict:
         "release_date": "2013-05-17",
         "nb_tracks": 14,
         "genres": {"data": [{"name": "Electronic"}]},
+        "contributors": [
+            {"name": "Daft Punk", "role": "Main"},
+            {"name": "Thomas Bangalter", "role": "Composer"},
+        ],
     }
     album.update(overrides)
     return album
@@ -136,6 +143,91 @@ class TestFetchMetadata:
         assert meta.track_number is None
         assert meta.total_tracks is None
         assert meta.disc_number is None
+
+    def test_reads_isrc_and_composer_from_deezer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=_deezer_album())
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.isrc == "USUM71301837"
+        assert meta.composer == "Thomas Bangalter"
+
+    def test_joins_multiple_deezer_composers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        album = _deezer_album(
+            contributors=[
+                {"name": "Thomas Bangalter", "role": "Composer"},
+                {"name": "Guy-Manuel de Homem-Christo", "role": "Composer"},
+            ]
+        )
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=album)
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.composer == "Thomas Bangalter, Guy-Manuel de Homem-Christo"
+
+    def test_omits_composer_without_a_composer_contributor(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        album = _deezer_album(
+            contributors=[{"name": "Daft Punk", "role": "Main"}]
+        )
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=album)
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.composer is None
+
+    def test_falls_back_to_musicbrainz_for_isrc_and_composer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_deezer(monkeypatch, search=[])
+        _patch_musicbrainz(
+            monkeypatch,
+            recordings={"recording-list": [_STUDIO_RECORDING]},
+            recording_details={
+                "recording": {
+                    "artist-relation-list": [
+                        {"type": "composer", "artist": {"name": "Thomas Bangalter"}},
+                        {"type": "producer", "artist": {"name": "Someone Else"}},
+                    ]
+                }
+            },
+        )
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.isrc == "GBZZZ1300001"
+        assert meta.composer == "Thomas Bangalter"
+
+    def test_prefers_deezer_isrc_and_composer_over_musicbrainz(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # No release group, so MusicBrainz also reaches its recording fallback.
+        _patch_musicbrainz(
+            monkeypatch,
+            groups=[],
+            recordings={"recording-list": [_STUDIO_RECORDING]},
+            recording_details={
+                "recording": {
+                    "artist-relation-list": [
+                        {"type": "composer", "artist": {"name": "Other Composer"}}
+                    ]
+                }
+            },
+        )
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=_deezer_album())
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.isrc == "USUM71301837"
+        assert meta.composer == "Thomas Bangalter"
 
     def test_queries_deezer_with_plain_text(
         self, monkeypatch: pytest.MonkeyPatch
@@ -371,6 +463,7 @@ def _patch_musicbrainz(
     *,
     groups: list[dict] | None = None,
     recordings: dict | None = None,
+    recording_details: dict | None = None,
     error: Exception | None = None,
 ) -> None:
     def fake_groups(**_kwargs: object) -> dict:
@@ -383,5 +476,13 @@ def _patch_musicbrainz(
             raise error
         return recordings or {"recording-list": []}
 
+    def fake_recording_by_id(*_args: object, **_kwargs: object) -> dict:
+        if error is not None:
+            raise error
+        return recording_details or {"recording": {}}
+
     monkeypatch.setattr(metadata.musicbrainzngs, "search_release_groups", fake_groups)
     monkeypatch.setattr(metadata.musicbrainzngs, "search_recordings", fake_recordings)
+    monkeypatch.setattr(
+        metadata.musicbrainzngs, "get_recording_by_id", fake_recording_by_id
+    )

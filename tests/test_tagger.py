@@ -44,6 +44,26 @@ class TestTagMp3:
         assert str(tags["TPOS"]) == "1"
         assert str(tags["TPE2"]) == "Band"
 
+    def test_writes_isrc_and_composer(self, tmp_path: Path) -> None:
+        path = _make_mp3(tmp_path)
+        extra = TrackMetadata(
+            title="Song", composer="Thomas Bangalter", isrc="USUM71301837"
+        )
+
+        tagger.tag_mp3(path, extra)
+
+        tags = ID3(path)
+        assert str(tags["TCOM"]) == "Thomas Bangalter"
+        assert str(tags["TSRC"]) == "USUM71301837"
+
+    def test_normalizes_the_genre(self, tmp_path: Path) -> None:
+        path = _make_mp3(tmp_path)
+
+        tagger.tag_mp3(path, TrackMetadata(title="Song", genre="  electronic "))
+
+        tags = ID3(path)
+        assert str(tags["TCON"]) == "Electronic"
+
     def test_writes_bare_track_number_without_a_total(self, tmp_path: Path) -> None:
         path = _make_mp3(tmp_path)
 
@@ -64,6 +84,8 @@ class TestTagMp3:
         assert "TRCK" not in tags
         assert "TPOS" not in tags
         assert "TPE2" not in tags
+        assert "TCOM" not in tags
+        assert "TSRC" not in tags
 
     def test_embeds_cover_art(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

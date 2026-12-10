@@ -11,6 +11,7 @@ from mutagen.id3 import (
     ID3,
     ID3NoHeaderError,
     TALB,
+    TCOM,
     TCON,
     TDRC,
     TIT2,
@@ -18,6 +19,7 @@ from mutagen.id3 import (
     TPE2,
     TPOS,
     TRCK,
+    TSRC,
 )
 from mutagen.id3 import Frame
 
@@ -40,10 +42,12 @@ def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
     _set_text(tags, TPE1, metadata.artist)
     _set_text(tags, TPE2, metadata.album_artist)
     _set_text(tags, TALB, metadata.album)
+    _set_text(tags, TCOM, metadata.composer)
     _set_number(tags, TRCK, metadata.track_number, metadata.total_tracks)
     _set_number(tags, TPOS, metadata.disc_number)
+    _set_text(tags, TSRC, metadata.isrc)
     _set_text(tags, TDRC, metadata.date)
-    _set_text(tags, TCON, metadata.genre)
+    _set_text(tags, TCON, _normalize_genre(metadata.genre))
 
     if metadata.cover_url:
         cover = _download_cover(metadata.cover_url)
@@ -59,6 +63,14 @@ def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
 def _set_text(tags: ID3, frame_type: type[Frame], value: str | None) -> None:
     if value:
         tags.setall(frame_type.__name__, [frame_type(encoding=3, text=value)])
+
+
+def _normalize_genre(value: str | None) -> str | None:
+    """Trim and title-case a genre so it renders consistently across players."""
+    if not value:
+        return None
+    cleaned = value.strip()
+    return cleaned.title() if cleaned else None
 
 
 def _set_number(

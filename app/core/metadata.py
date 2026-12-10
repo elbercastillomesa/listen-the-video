@@ -44,9 +44,11 @@ class TrackMetadata:
     artist: str | None = None
     album_artist: str | None = None
     album: str | None = None
+    composer: str | None = None
     track_number: int | None = None
     total_tracks: int | None = None
     disc_number: int | None = None
+    isrc: str | None = None
     date: str | None = None
     genre: str | None = None
     cover_url: str | None = None
@@ -71,9 +73,11 @@ def fetch_metadata(track: Track) -> TrackMetadata:
         artist=_first(dz.artist, mb.artist, track.artist),
         album_artist=dz.album_artist,
         album=_first(dz.album, mb.album),
+        composer=_first(dz.composer, mb.composer),
         track_number=dz.track_number,
         total_tracks=dz.total_tracks,
         disc_number=dz.disc_number,
+        isrc=_first(dz.isrc, mb.isrc),
         date=_first(mb.date, dz.date),
         genre=_first(mb.genre, dz.genre),
         cover_url=_first(dz.cover_url, mb.cover_url),
@@ -107,9 +111,11 @@ def _from_deezer(track: Track) -> TrackMetadata | None:
             or (album.get("artist") or {}).get("name")
         ),
         album=details.get("title") or album.get("title"),
+        composer=_composer_from_deezer(details),
         track_number=_as_int(item.get("track_position")),
         total_tracks=_as_int(details.get("nb_tracks")) or _as_int(album.get("nb_tracks")),
         disc_number=_as_int(item.get("disk_number")),
+        isrc=item.get("isrc"),
         date=_year(details.get("release_date")) or _year(item.get("release_date")),
         genre=_first_genre(details.get("genres")),
         cover_url=album.get("cover_xl") or album.get("cover_big"),
@@ -160,6 +166,8 @@ def _from_recording(track: Track) -> TrackMetadata | None:
         title=recording.get("title"),
         artist=_credit(recording),
         album=album,
+        composer=_composer_from_musicbrainz(recording),
+        isrc=_first_isrc(recording.get("isrc-list")),
         date=date,
         genre=_top_tag(recording.get("tag-list")),
         cover_url=COVER_ART_URL.format(release_id=release_id) if release_id else None,
@@ -287,6 +295,52 @@ def _tag_count(tag: dict) -> int:
 def _first_genre(genres: dict | None) -> str | None:
     data = (genres or {}).get("data") or []
     return data[0].get("name") if data else None
+
+
+def _composer_from_deezer(details: dict) -> str | None:
+    """Return the composers credited on a Deezer album, if any are listed."""
+    contributors = details.get("contributors") or []
+    names = [
+        contributor.get("name")
+        for contributor in contributors
+        if "composer" in (contributor.get("role") or "").lower()
+    ]
+    return _join_names(names)
+
+
+def _composer_from_musicbrainz(recording: dict) -> str | None:
+    """Return the composers of a MusicBrainz recording via its artist relations."""
+    recording_id = recording.get("id")
+    if not recording_id:
+        return None
+    try:
+        details = musicbrainzngs.get_recording_by_id(
+            recording_id, includes=["artist-rels"]
+        )
+    except musicbrainzngs.MusicBrainzError as exc:
+        logger.warning("MusicBrainz composer lookup failed: %s", exc)
+        return None
+
+    relations = (details.get("recording") or {}).get("artist-relation-list") or []
+    names = [
+        (relation.get("artist") or {}).get("name")
+        for relation in relations
+        if relation.get("type") == "composer"
+    ]
+    return _join_names(names)
+
+
+def _first_isrc(values: list | None) -> str | None:
+    """Return the first ISRC from a MusicBrainz ``isrc-list``."""
+    if values and isinstance(values[0], str):
+        return values[0]
+    return None
+
+
+def _join_names(names: list[str | None]) -> str | None:
+    """Join the non-empty names with a comma, or return None when there are none."""
+    cleaned = [name for name in names if name]
+    return ", ".join(cleaned) if cleaned else None
 
 
 def _first(*values: str | None) -> str | None:
