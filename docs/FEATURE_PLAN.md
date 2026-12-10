@@ -30,6 +30,7 @@ The remaining ideas are tracked in the "Future Improvements" section of the
 3. **#4 Selection state + `/cancel`** — bot-layer only, builds on #2.
    *(implemented)*
 4. **#6 Richer tags** and **#7 Filename scheme** — output quality, independent.
+   *(#7 done; #6 stage 1 done, stages 2–3 pending)*
 5. **#12 Health/status** — deferred; see the metric assessment in its section.
 6. **YouTube-link fast path** — bot-layer only; a YouTube link builds directly
    instead of showing the picker. *(implemented)*
@@ -329,6 +330,12 @@ increases the result count).
 ---
 
 ## #6 — Richer tags
+
+> **Status:** in progress, split into three stages (branch `tags-numbering`).
+> **Stage 1 (numbering & album artist) — implemented**: `track_number`,
+> `total_tracks`, `disc_number` and `album_artist` come from Deezer and are
+> written as `TRCK`/`TPOS`/`TPE2`. Stages 2 (ISRC + composer) and 3 (lyrics) are
+> not started yet.
 
 **Goal.** Write a more complete ID3v2.3 set so players show correct ordering,
 album artist, composer, ISRC and (optionally) lyrics.

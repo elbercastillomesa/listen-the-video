@@ -43,6 +43,8 @@ def _deezer_item(**overrides: object) -> dict:
             "title": "Random Access Memories",
             "cover_xl": "https://cdn.deezer.com/cover.jpg",
         },
+        "track_position": 3,
+        "disk_number": 1,
         "release_date": None,
     }
     item.update(overrides)
@@ -52,7 +54,9 @@ def _deezer_item(**overrides: object) -> dict:
 def _deezer_album(**overrides: object) -> dict:
     album = {
         "title": "Random Access Memories",
+        "artist": {"name": "Daft Punk"},
         "release_date": "2013-05-17",
+        "nb_tracks": 14,
         "genres": {"data": [{"name": "Electronic"}]},
     }
     album.update(overrides)
@@ -87,6 +91,51 @@ class TestFetchMetadata:
         assert meta.date == "2013"
         assert meta.genre == "electronic"
         assert meta.cover_url == "https://cdn.deezer.com/cover.jpg"
+
+    def test_reads_track_numbering_and_album_artist_from_deezer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(monkeypatch, search=[_deezer_item()], album=_deezer_album())
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.track_number == 3
+        assert meta.total_tracks == 14
+        assert meta.disc_number == 1
+        assert meta.album_artist == "Daft Punk"
+
+    def test_reads_album_artist_from_the_search_album_as_a_fallback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        album = _deezer_album()
+        del album["artist"]
+        item = _deezer_item()
+        item["album"]["artist"] = {"name": "Daft Punk"}
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(monkeypatch, search=[item], album=album)
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.album_artist == "Daft Punk"
+
+    def test_omits_numbering_when_deezer_lacks_it(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        album = _deezer_album()
+        del album["nb_tracks"]
+        _patch_musicbrainz(monkeypatch, groups=[_release_group()])
+        _patch_deezer(
+            monkeypatch,
+            search=[_deezer_item(track_position=None, disk_number=None)],
+            album=album,
+        )
+
+        meta = metadata.fetch_metadata(_TRACK)
+
+        assert meta.track_number is None
+        assert meta.total_tracks is None
+        assert meta.disc_number is None
 
     def test_queries_deezer_with_plain_text(
         self, monkeypatch: pytest.MonkeyPatch

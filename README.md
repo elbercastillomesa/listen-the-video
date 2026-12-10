@@ -32,7 +32,8 @@ Intended flow:
 4. It searches for and downloads the best available audio on YouTube (`yt-dlp`).
 5. It converts the audio to **MP3 320 kbps** (`ffmpeg`).
 6. It fetches metadata and cover art (MusicBrainz, Cover Art Archive, Deezer).
-7. It writes ID3 tags and embeds the cover art (`mutagen`).
+7. It writes ID3 tags — title, artist, album artist, track/disc number, album,
+   year and genre — and embeds the cover art (`mutagen`).
 8. It sends the MP3 back to the user in the Telegram chat.
 
 While a track is being prepared, a status message reports the current stage
@@ -162,8 +163,8 @@ suite is deterministic and runs offline.
 | `tests/test_matching.py` | Fuzzy artist/title identity resolution, including inverted input. |
 | `tests/test_youtube.py` | YouTube search and audio download (yt-dlp mocked). |
 | `tests/test_converter.py` | MP3 conversion with ffmpeg (subprocess mocked). |
-| `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked). |
-| `tests/test_tagger.py` | ID3 tagging and cover art embedding with mutagen. |
+| `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked), incl. track numbering and album artist. |
+| `tests/test_tagger.py` | ID3 tagging (incl. `TRCK`/`TPOS`/`TPE2`) and cover art embedding with mutagen. |
 | `tests/test_keyboards.py` | Candidate buttons, the Show more/Cancel actions, and callback parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
