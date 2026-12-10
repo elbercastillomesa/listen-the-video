@@ -42,7 +42,11 @@ class TrackMetadata:
 
     title: str | None = None
     artist: str | None = None
+    album_artist: str | None = None
     album: str | None = None
+    track_number: int | None = None
+    total_tracks: int | None = None
+    disc_number: int | None = None
     date: str | None = None
     genre: str | None = None
     cover_url: str | None = None
@@ -65,7 +69,11 @@ def fetch_metadata(track: Track) -> TrackMetadata:
     return TrackMetadata(
         title=_first(mb.title, dz.title, track.title),
         artist=_first(dz.artist, mb.artist, track.artist),
+        album_artist=dz.album_artist,
         album=_first(dz.album, mb.album),
+        track_number=dz.track_number,
+        total_tracks=dz.total_tracks,
+        disc_number=dz.disc_number,
         date=_first(mb.date, dz.date),
         genre=_first(mb.genre, dz.genre),
         cover_url=_first(dz.cover_url, mb.cover_url),
@@ -94,7 +102,14 @@ def _from_deezer(track: Track) -> TrackMetadata | None:
     return TrackMetadata(
         title=item.get("title"),
         artist=(item.get("artist") or {}).get("name"),
+        album_artist=(
+            (details.get("artist") or {}).get("name")
+            or (album.get("artist") or {}).get("name")
+        ),
         album=details.get("title") or album.get("title"),
+        track_number=_as_int(item.get("track_position")),
+        total_tracks=_as_int(details.get("nb_tracks")) or _as_int(album.get("nb_tracks")),
+        disc_number=_as_int(item.get("disk_number")),
         date=_year(details.get("release_date")) or _year(item.get("release_date")),
         genre=_first_genre(details.get("genres")),
         cover_url=album.get("cover_xl") or album.get("cover_big"),
@@ -279,6 +294,14 @@ def _first(*values: str | None) -> str | None:
         if value:
             return value
     return None
+
+
+def _as_int(value: object) -> int | None:
+    """Coerce a Deezer numeric field, tolerating strings and missing values."""
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
 
 
 def _same_artist(candidate: str | None, target: str | None) -> bool:

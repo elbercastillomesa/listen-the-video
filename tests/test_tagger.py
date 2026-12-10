@@ -27,6 +27,32 @@ class TestTagMp3:
         assert str(tags["TDRC"]) == "1987"
         assert str(tags["TCON"]) == "Pop"
 
+    def test_writes_numbering_and_album_artist(self, tmp_path: Path) -> None:
+        path = _make_mp3(tmp_path)
+        extra = TrackMetadata(
+            title="Song",
+            album_artist="Band",
+            track_number=3,
+            total_tracks=12,
+            disc_number=1,
+        )
+
+        tagger.tag_mp3(path, extra)
+
+        tags = ID3(path)
+        assert str(tags["TRCK"]) == "3/12"
+        assert str(tags["TPOS"]) == "1"
+        assert str(tags["TPE2"]) == "Band"
+
+    def test_writes_bare_track_number_without_a_total(self, tmp_path: Path) -> None:
+        path = _make_mp3(tmp_path)
+
+        tagger.tag_mp3(path, TrackMetadata(title="Song", track_number=3))
+
+        tags = ID3(path)
+        assert str(tags["TRCK"]) == "3"
+        assert "TPOS" not in tags
+
     def test_skips_missing_fields(self, tmp_path: Path) -> None:
         path = _make_mp3(tmp_path)
 
@@ -35,6 +61,9 @@ class TestTagMp3:
         tags = ID3(path)
         assert str(tags["TIT2"]) == "Song"
         assert "TPE1" not in tags
+        assert "TRCK" not in tags
+        assert "TPOS" not in tags
+        assert "TPE2" not in tags
 
     def test_embeds_cover_art(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

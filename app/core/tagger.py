@@ -6,7 +6,19 @@ import logging
 from pathlib import Path
 
 import requests
-from mutagen.id3 import APIC, ID3, ID3NoHeaderError, TALB, TCON, TDRC, TIT2, TPE1
+from mutagen.id3 import (
+    APIC,
+    ID3,
+    ID3NoHeaderError,
+    TALB,
+    TCON,
+    TDRC,
+    TIT2,
+    TPE1,
+    TPE2,
+    TPOS,
+    TRCK,
+)
 from mutagen.id3 import Frame
 
 from app.core.metadata import TrackMetadata
@@ -26,7 +38,10 @@ def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
 
     _set_text(tags, TIT2, metadata.title)
     _set_text(tags, TPE1, metadata.artist)
+    _set_text(tags, TPE2, metadata.album_artist)
     _set_text(tags, TALB, metadata.album)
+    _set_number(tags, TRCK, metadata.track_number, metadata.total_tracks)
+    _set_number(tags, TPOS, metadata.disc_number)
     _set_text(tags, TDRC, metadata.date)
     _set_text(tags, TCON, metadata.genre)
 
@@ -44,6 +59,16 @@ def tag_mp3(path: Path, metadata: TrackMetadata) -> None:
 def _set_text(tags: ID3, frame_type: type[Frame], value: str | None) -> None:
     if value:
         tags.setall(frame_type.__name__, [frame_type(encoding=3, text=value)])
+
+
+def _set_number(
+    tags: ID3, frame_type: type[Frame], number: int | None, total: int | None = None
+) -> None:
+    """Write a positioned frame ("TRCK"/"TPOS") as "n" or "n/total"."""
+    if number is None:
+        return
+    value = f"{number}/{total}" if total else str(number)
+    tags.setall(frame_type.__name__, [frame_type(encoding=3, text=value)])
 
 
 def _download_cover(url: str) -> tuple[str, bytes] | None:
