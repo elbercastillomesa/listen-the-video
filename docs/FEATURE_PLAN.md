@@ -28,6 +28,7 @@ The remaining ideas are tracked in the "Future Improvements" section of the
    serializes per user and reports staged progress. *(implemented)*
 2. **#1 Caching** — self-contained, immediately reduces latency and API pressure.
 3. **#4 Selection state + `/cancel`** — bot-layer only, builds on #2.
+   *(implemented)*
 4. **#6 Richer tags** and **#7 Filename scheme** — output quality, independent.
 5. **#12 Health/status** — deferred; see the metric assessment in its section.
 6. **YouTube-link fast path** — bot-layer only; a YouTube link builds directly
@@ -284,6 +285,10 @@ handle, the rate-limit gate suppresses the spawn).
 
 ## #4 — `/cancel` and better selection state
 
+> **Status:** implemented (branch `selection-state-cancel`). The TTL, the
+> `/cancel` command, the "Show more"/"Cancel" buttons and the callback dispatcher
+> match the design below.
+
 **Goal.** Bound the lifetime of the stored candidate list, let the user refresh
 or request more results, and give an escape hatch so a stuck selection state does
 not block the next request.
@@ -301,8 +306,8 @@ not block the next request.
   - a "Show more" button that re-runs the search with a larger `limit`
     (e.g. `DEFAULT_SEARCH_LIMIT` → `2 × limit`) and replaces the list;
   - a "Cancel" button that clears state (same effect as `/cancel`).
-  - Introduce callback prefixes (`more:`, `cancel`) alongside `pick:` and extend
-    `parse_pick_callback` into a small dispatcher.
+  - Add `more`/`cancel` callback tokens alongside `pick:` and a `parse_callback`
+    dispatcher that returns the action plus any candidate index.
 
 **Config (new).**
 

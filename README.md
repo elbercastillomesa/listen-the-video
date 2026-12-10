@@ -39,6 +39,10 @@ While a track is being prepared, a status message reports the current stage
 (downloading, converting, tagging, uploading). Builds are queued: a global cap
 bounds how many run at once and a user's own jobs run one after another.
 
+A list of matches stays usable for `SELECTION_TTL_MINUTES` (default 10). The
+buttons under it let you **show more** results or **cancel** the list, and the
+`/cancel` command clears it from anywhere.
+
 ## Status
 
 In development. It started as **personal use** (single user) and now supports
@@ -160,10 +164,10 @@ suite is deterministic and runs offline.
 | `tests/test_converter.py` | MP3 conversion with ffmpeg (subprocess mocked). |
 | `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked). |
 | `tests/test_tagger.py` | ID3 tagging and cover art embedding with mutagen. |
-| `tests/test_keyboards.py` | Candidate buttons and callback data parsing. |
+| `tests/test_keyboards.py` | Candidate buttons, the Show more/Cancel actions, and callback parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
-| `tests/test_handlers.py` | Commands, search, the YouTube-link fast path, result selection, job dispatch, authorization, and the error handler. |
+| `tests/test_handlers.py` | Commands (incl. `/cancel`), search, the YouTube-link fast path, result selection, selection TTL, "Show more", job dispatch, authorization, and the error handler. |
 
 ```bash
 pip install -r requirements-dev.txt

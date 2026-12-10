@@ -9,13 +9,15 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from app.core.models import Candidate
 
 CALLBACK_PICK_PREFIX = "pick:"
+CALLBACK_MORE = "more"
+CALLBACK_CANCEL = "cancel"
 
 # Telegram truncates very long button labels, so shorten them ourselves.
 _MAX_LABEL_LENGTH = 60
 
 
 def build_candidates_keyboard(candidates: Sequence[Candidate]) -> InlineKeyboardMarkup:
-    """Build one button per candidate, indexed by its position in the list."""
+    """Build one button per candidate plus a "Show more"/"Cancel" action row."""
     rows = [
         [
             InlineKeyboardButton(
@@ -24,6 +26,12 @@ def build_candidates_keyboard(candidates: Sequence[Candidate]) -> InlineKeyboard
         ]
         for index, candidate in enumerate(candidates)
     ]
+    rows.append(
+        [
+            InlineKeyboardButton("Show more", callback_data=CALLBACK_MORE),
+            InlineKeyboardButton("Cancel", callback_data=CALLBACK_CANCEL),
+        ]
+    )
     return InlineKeyboardMarkup(rows)
 
 
@@ -36,6 +44,24 @@ def parse_pick_callback(data: str) -> int | None:
         return int(data[len(CALLBACK_PICK_PREFIX) :])
     except ValueError:
         return None
+
+
+def parse_callback(data: str) -> tuple[str, int | None]:
+    """Split callback data into an action name and an optional candidate index.
+
+    Returns ``("pick", index)`` for a ``pick:<n>`` callback, ``("more", None)``
+    for the "Show more" button, ``("cancel", None)`` for "Cancel", and
+    ``("", None)`` for anything unrecognised.
+    """
+    if data == CALLBACK_MORE:
+        return "more", None
+    if data == CALLBACK_CANCEL:
+        return "cancel", None
+
+    index = parse_pick_callback(data)
+    if index is not None:
+        return "pick", index
+    return "", None
 
 
 def _label(candidate: Candidate) -> str:

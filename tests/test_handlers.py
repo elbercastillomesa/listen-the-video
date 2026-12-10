@@ -68,10 +68,20 @@ def _make_callback_update(data: str | None = "pick:0") -> MagicMock:
     return update
 
 
-def _with_selection(context: MagicMock, candidate: Candidate | None = None) -> None:
-    """Populate the state handle_message would have stored."""
-    context.user_data["track"] = Track(title="Song", artist="Band")
-    context.user_data["candidates"] = [candidate or Candidate(title="First", url="u1")]
+def _with_selection(
+    context: MagicMock,
+    candidates: list[Candidate] | None = None,
+    *,
+    limit: int = 5,
+) -> None:
+    """Populate the selection state that handle_message would have stored."""
+    handlers._store_selection(
+        context,
+        Track(title="Song", artist="Band"),
+        candidates or [Candidate(title="First", url="u1")],
+        limit=limit,
+        message_id=1,
+    )
 
 
 class TestFormatCandidatesPrompt:
@@ -247,6 +257,33 @@ class TestCommands:
 
         update.message.reply_text.assert_not_awaited()
 
+    def test_cancel_clears_the_pending_selection(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        context = _make_context()
+        _with_selection(context)
+        update = _make_update()
+
+        asyncio.run(handlers.cancel_command(update, context))
+
+        assert "selection" not in context.user_data
+        update.message.reply_text.assert_awaited_once_with(
+            handlers.SELECTION_CANCELLED_TEXT
+        )
+
+    def test_cancel_blocks_unauthorized_user(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers, "get_settings", lambda: make_settings(allowed_user_ids=frozenset({7}))
+        )
+        update = _make_update(user_id=8)
+
+        asyncio.run(handlers.cancel_command(update, _make_context()))
+
+        update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
+
 
 class TestHandleMessage:
     def test_offers_candidates_as_buttons(
@@ -265,12 +302,14 @@ class TestHandleMessage:
 
         asyncio.run(handlers.handle_message(update, context))
 
-        assert context.user_data["track"] == track
-        assert context.user_data["candidates"] == candidates
+        selection = context.user_data["selection"]
+        assert selection.track == track
+        assert selection.candidates == candidates
+        assert selection.limit == handlers.DEFAULT_SEARCH_LIMIT
         (message,) = update.message.reply_text.await_args.args
         assert "1. First" in message
         keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
-        assert len(keyboard.inline_keyboard) == 2
+        assert len(keyboard.inline_keyboard) == 3  # two candidates + action row
 
     def test_searches_with_artist_and_title(
         self, monkeypatch, make_settings: Callable[..., Settings]
@@ -402,7 +441,7 @@ class TestHandleMessage:
         asyncio.run(handlers.handle_message(update, context))
 
         runner.spawn.assert_not_called()
-        assert context.user_data["candidates"] == candidates
+        assert context.user_data["selection"].candidates == candidates
 
     def test_youtube_link_without_url_falls_back_to_search(
         self, monkeypatch, make_settings: Callable[..., Settings]
@@ -420,7 +459,7 @@ class TestHandleMessage:
         asyncio.run(handlers.handle_message(update, context))
 
         runner.spawn.assert_not_called()
-        assert context.user_data["candidates"] == candidates
+        assert context.user_data["selection"].candidates == candidates
 
 
 class TestHandleCallback:
@@ -431,7 +470,7 @@ class TestHandleCallback:
         runner = _make_runner()
         context = _make_context()
         context.bot_data[jobs.BOT_DATA_KEY] = runner
-        _with_selection(context, Candidate(title="First", url="u1"))
+        _with_selection(context, [Candidate(title="First", url="u1")])
         update = _make_callback_update("pick:0")
 
         asyncio.run(handlers.handle_callback(update, context))
@@ -445,7 +484,7 @@ class TestHandleCallback:
         assert user_id == 1
         assert status is update.callback_query.message.status
         assert message is update.callback_query.message
-        assert track == context.user_data["track"]
+        assert track == context.user_data["selection"].track
         assert candidate.url == "u1"
 
     def test_answers_the_callback_query(
@@ -546,6 +585,91 @@ class TestHandleCallback:
         update.callback_query = None
 
         asyncio.run(handlers.handle_callback(update, _make_context()))
+
+    def test_cancel_button_clears_the_selection(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        context = _make_context()
+        _with_selection(context)
+        update = _make_callback_update("cancel")
+
+        asyncio.run(handlers.handle_callback(update, context))
+
+        assert "selection" not in context.user_data
+        update.callback_query.edit_message_text.assert_awaited_once_with(
+            handlers.SELECTION_CANCELLED_TEXT
+        )
+
+    def test_expired_selection_is_rejected(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers, "get_settings", lambda: make_settings(selection_ttl_minutes=10)
+        )
+        clock = [1_000.0]
+        monkeypatch.setattr(handlers, "_now", lambda: clock[0])
+        context = _make_context()
+        _with_selection(context)
+        clock[0] = 1_000.0 + 11 * 60  # past the 10-minute TTL
+        update = _make_callback_update("pick:0")
+
+        asyncio.run(handlers.handle_callback(update, context))
+
+        update.callback_query.message.reply_text.assert_awaited_once_with(
+            handlers.EXPIRED_SELECTION_TEXT
+        )
+        update.callback_query.edit_message_text.assert_not_awaited()
+        assert "selection" not in context.user_data
+
+    def test_show_more_widens_the_search(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        context = _make_context()
+        _with_selection(context, limit=5)
+        limits: list[int] = []
+
+        def fake_search(query: str, limit: int = 5) -> list[Candidate]:
+            limits.append(limit)
+            return [Candidate(title=f"c{i}", url=f"u{i}") for i in range(limit)]
+
+        monkeypatch.setattr(handlers, "search", fake_search)
+        update = _make_callback_update("more")
+
+        asyncio.run(handlers.handle_callback(update, context))
+
+        assert limits == [10]
+        selection = context.user_data["selection"]
+        assert selection.limit == 10
+        assert len(selection.candidates) == 10
+        update.callback_query.edit_message_text.assert_awaited_once()
+
+    def test_show_more_expires_without_a_selection(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        update = _make_callback_update("more")
+
+        asyncio.run(handlers.handle_callback(update, _make_context()))
+
+        update.callback_query.message.reply_text.assert_awaited_once_with(
+            handlers.EXPIRED_SELECTION_TEXT
+        )
+
+    def test_show_more_skips_identical_results(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        context = _make_context()
+        same = [Candidate(title="First", url="u1")]
+        _with_selection(context, same)
+        monkeypatch.setattr(handlers, "search", lambda query, limit=5: same)
+        update = _make_callback_update("more")
+
+        asyncio.run(handlers.handle_callback(update, context))
+
+        update.callback_query.edit_message_text.assert_not_awaited()
 
 
 class TestGetRunner:

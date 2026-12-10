@@ -91,6 +91,7 @@ class Settings:
     progress_update_interval_seconds: float
     rate_limit_max_jobs: int
     rate_limit_window_seconds: float
+    selection_ttl_minutes: int
 
 
 @lru_cache(maxsize=1)
@@ -138,6 +139,12 @@ def get_settings() -> Settings:
             f"{rate_limit_window}."
         )
 
+    selection_ttl_minutes = _get_optional_int("SELECTION_TTL_MINUTES")
+    if selection_ttl_minutes is not None and selection_ttl_minutes < 0:
+        raise RuntimeError(
+            f"SELECTION_TTL_MINUTES must be zero or greater, got {selection_ttl_minutes}."
+        )
+
     return Settings(
         telegram_bot_token=token,
         allowed_user_ids=_get_user_ids(),
@@ -156,5 +163,8 @@ def get_settings() -> Settings:
         rate_limit_max_jobs=rate_limit_max if rate_limit_max is not None else 10,
         rate_limit_window_seconds=(
             rate_limit_window if rate_limit_window is not None else 3600.0
+        ),
+        selection_ttl_minutes=(
+            selection_ttl_minutes if selection_ttl_minutes is not None else 10
         ),
     )

@@ -31,6 +31,7 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROGRESS_UPDATE_INTERVAL_SECONDS", "2.5")
     monkeypatch.setenv("RATE_LIMIT_MAX_JOBS", "5")
     monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "60")
+    monkeypatch.setenv("SELECTION_TTL_MINUTES", "7")
 
     settings = config.get_settings()
 
@@ -45,6 +46,7 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.progress_update_interval_seconds == 2.5
     assert settings.rate_limit_max_jobs == 5
     assert settings.rate_limit_window_seconds == 60.0
+    assert settings.selection_ttl_minutes == 7
 
 
 def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -60,6 +62,7 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PROGRESS_UPDATE_INTERVAL_SECONDS", raising=False)
     monkeypatch.delenv("RATE_LIMIT_MAX_JOBS", raising=False)
     monkeypatch.delenv("RATE_LIMIT_WINDOW_SECONDS", raising=False)
+    monkeypatch.delenv("SELECTION_TTL_MINUTES", raising=False)
 
     settings = config.get_settings()
 
@@ -73,6 +76,7 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.progress_update_interval_seconds == 1.5
     assert settings.rate_limit_max_jobs == 10
     assert settings.rate_limit_window_seconds == 3600.0
+    assert settings.selection_ttl_minutes == 10
 
 
 def test_raises_when_token_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -173,4 +177,14 @@ def test_raises_when_rate_limit_window_is_not_positive(
     monkeypatch.setenv("RATE_LIMIT_WINDOW_SECONDS", "0")
 
     with pytest.raises(RuntimeError, match="RATE_LIMIT_WINDOW_SECONDS"):
+        config.get_settings()
+
+
+def test_raises_when_selection_ttl_is_negative(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("SELECTION_TTL_MINUTES", "-1")
+
+    with pytest.raises(RuntimeError, match="SELECTION_TTL_MINUTES"):
         config.get_settings()
