@@ -1,13 +1,19 @@
 # Feature Plan
 
-Implementation plan for a first round of improvements to `listen-the-video`.
+Implementation plan for improvements to `listen-the-video`.
 
-Scope: **metadata/cover caching (#1)**, **job queue with progress feedback (#2)**,
-**`/cancel` and better selection state (#4)**, **richer tags (#6)**,
-**configurable filename scheme (#7)** and **health/status surface (#12)**.
+First round — **metadata/cover caching (#1)**, **job queue with progress
+feedback (#2)**, **`/cancel` and better selection state (#4)**, **richer tags
+(#6)**, **configurable filename scheme (#7)** and **health/status surface
+(#12)** — now largely implemented.
 
-The remaining ideas are tracked in the "Future Improvements" section of the
-[README](../README.md).
+A **second round** (operations, multi-user and a local model), prompted by
+`yt-dlp` breakage on the ODROID, is sketched under
+[Next round (backlog)](#next-round-backlog) below; each workstream there maps to
+a GitHub issue.
+
+The remaining unscheduled ideas are tracked in the "Future Improvements"
+section of the [README](../README.md).
 
 ## Guiding principles
 
@@ -534,3 +540,152 @@ candidates; a YouTube track without a URL falls back to search.
 
 All defaults preserve current behaviour, so no breaking changes to existing
 deployments.
+
+---
+
+## Next round (backlog)
+
+A second round, prompted by **`yt-dlp` breakage on the ODROID** (extraction rots
+when YouTube changes) and by multi-user growth. These seven workstreams are
+tracked as GitHub issues; this section is the design sketch behind them. None is
+scheduled yet, and each keeps the same rules as above: optional settings with
+safe defaults, `app/core` stays Telegram-free, and everything ships with tests.
+
+### Auto-update yt-dlp
+
+**Goal.** Keep the downloader current without rebuilding the image for every
+release.
+
+**Design.**
+- Treat the pinned `yt-dlp` in `requirements.txt` as a floor and update it on a
+  schedule (a systemd timer on the ODROID, or a periodic `pip install -U yt-dlp`
+  in the entrypoint) instead of shipping a new image each time.
+- Add an admin `/reload` command that re-runs the update on demand and reports
+  the resulting `yt_dlp.version.__version__`.
+- Surface the running version through `/status` below.
+
+**Config (new).** `YTDLP_AUTO_UPDATE` (`true`), `YTDLP_UPDATE_INTERVAL_HOURS`
+(`24`).
+
+**Edge cases / risks.** A bad release can break extraction — keep the previous
+version and allow pinning back. Updates need network at run time.
+
+**Tests.** `tests/test_ytdlp.py` (version parsing, update invocation with the
+subprocess mocked); extend `tests/test_handlers.py` for the admin gate.
+
+### Download fallback strategies
+
+**Goal.** When the primary download fails or is blocked, try other routes before
+giving up.
+
+**Design.**
+- Ordered chain: default extractor → alternate yt-dlp client
+  (`--extractor-args youtube:player_client=...`) → metadata-only re-search that
+  re-offers the picker.
+- Optional external front-ends (Invidious/Piped) behind a flag, best-effort only.
+- Classify failures (blocked / unavailable / geo / network) so the user gets a
+  useful message and `/status` can show the last failure class.
+
+**Config (new).** `DOWNLOAD_FALLBACKS` (`true`), `INVIDIOUS_BASE_URL` (empty).
+
+**Edge cases / risks.** Fallbacks add latency — cap attempts and keep a total
+timeout. Front-ends can be dead; never depend on them.
+
+**Tests.** `tests/test_youtube.py` (chain order, each step mocked, final error
+surfaced when all fail).
+
+### `/status` command
+
+**Goal.** One command to answer "is it healthy and what version is it running?".
+
+**Design.** Absorbs the `/status` part of **#12** (the Docker `HEALTHCHECK`
+stays deferred). Reports uptime, `yt-dlp`/`ffmpeg` versions, queue depth, the
+last failure class and timestamp, and `DATA_DIR` disk usage. Gated by
+`_is_authorized`; the details view is admin-only (see roles below).
+
+**Config (new).** None.
+
+**Tests.** `tests/test_handlers.py` (formatting, authorization, no token leak).
+
+### `/settings` command
+
+**Goal.** Let each user (and the owner) adjust how tracks are built without
+editing `.env`.
+
+**Design.**
+- Per-user preferences in `user_data` (later the structured store): output
+  quality/format (MP3 320/128, FLAC, M4A), filename template, embed-lyrics
+  on/off.
+- `/settings` shows an inline keyboard of toggles; the pipeline reads the
+  effective values (user override → global default).
+- Owner-set defaults (env) remain the authoritative fallback.
+
+**Config (new).** None required; the current settings become the fallback
+values.
+
+**Edge cases / risks.** Format/bitrate choices interact with `ffmpeg` and the
+50 MB cap — validate before enqueueing.
+
+**Tests.** Extend `tests/test_handlers.py` (preference round-trip, the pipeline
+uses the override).
+
+### Admin and user roles
+
+**Goal.** Distinguish the owner from regular users so sensitive commands and
+views are owner-only.
+
+**Design.**
+- Roles: `admin` (the owner id(s)) and `user`. Admins come from
+  `ADMIN_USER_IDS`; everyone else on the allow-list is a `user`.
+- An `@admin_only` guard (mirroring `_is_authorized`) gates admin commands:
+  `/reload`, `/status` details and the dashboard link.
+- Roles only *add* owner powers; regular users keep the current feature set.
+
+**Config (new).** `ADMIN_USER_IDS` (empty → the allow-listed user is admin).
+
+**Tests.** Extend `tests/test_handlers.py` (admin passes, user is refused, owner
+fallback when unset).
+
+### Admin dashboard (Streamlit)
+
+**Goal.** A read-only web view for the owner: job history, status, counters and
+the built library.
+
+**Design.**
+- A separate, admin-only Streamlit app (`app/web/dashboard.py`) reading the same
+  data sources (metrics snapshot, structured job store, `DATA_DIR`) and never
+  mutating build state.
+- Bound to localhost and protected by a shared secret from `.env`; not exposed
+  publicly by default.
+- Runs outside the Telegram process, so a dashboard crash cannot stop the bot.
+
+**Config (new).** `DASHBOARD_ENABLED` (`false`), `DASHBOARD_PORT` (`8501`),
+`DASHBOARD_PASSWORD`.
+
+**Edge cases / risks.** Any public exposure is a security hole — keep it off and
+localhost-only by default.
+
+**Tests.** `tests/test_dashboard.py` (data-shaping helpers and the auth gate,
+with Streamlit itself mocked).
+
+### Small local model for lightweight tasks
+
+**Goal.** Handle "small issues" cheaply and offline: parse free-form requests,
+break ties between candidates, suggest metadata fixes and triage failures.
+
+**Design.**
+- A small instruct model (e.g. a quantized 1–3B) behind a thin
+  `app/core/llm.py` interface, so it stays optional and swappable.
+- First uses: turn "the live version of X from 2019" into a structured query;
+  choose the best candidate when scores tie; summarise the last failure for
+  `/status`.
+- Strictly best-effort: with no model, fall back to today's behaviour and never
+  block a build.
+
+**Config (new).** `LLM_ENABLED` (`false`), `LLM_MODEL`, `LLM_ENDPOINT`.
+
+**Edge cases / risks.** A local model may not fit the 2 GB ODROID — prefer an
+optional OpenAI-compatible endpoint, or keep it off on the board.
+
+**Tests.** `tests/test_llm.py` (prompt shaping, disabled fallback), with the
+model/endpoint mocked.
