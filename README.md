@@ -190,21 +190,22 @@ docker run --rm -v "$PWD:/src" -w /src listen-the-video:latest \
 
 Ideas not yet scheduled. The first round (caching, job queue, selection state,
 richer tags, filename scheme, health/status) is implemented, and a second round —
-auto-updating `yt-dlp`, download fallbacks, `/status`, `/settings`, admin/user
-roles, an admin Streamlit dashboard and an optional small local model — is
-sketched in the "Next round (backlog)" section of
-[docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md), one workstream per GitHub issue.
+auto-updating `yt-dlp`, download fallbacks, album/playlist batch mode, `/status`,
+`/settings`, better candidate ranking, admin/user roles, an admin Streamlit
+dashboard and an optional small local model — is sketched in the "Next round
+(backlog)" section of [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md), one workstream
+per GitHub issue.
 
 ### Features
 
 - **Album / playlist batch mode**: given a Spotify album or playlist link, resolve
   every track and deliver them as a ZIP (or sequentially), respecting the 50 MB
-  Telegram upload cap per file.
+  Telegram upload cap per file. *(scheduled — see the backlog; #22)*
 - **Selectable output quality and formats**: choose the bitrate and container at
   request time (MP3 320/128, FLAC, M4A), and rank YouTube candidates by
   "official audio / highest views" so the top match is more often correct.
-  *(partly scheduled — the per-user part is covered by `/settings` in the
-  backlog)*
+  *(scheduled — the per-user quality/format part is covered by `/settings` and the
+  ranking by "Better candidate ranking" in the backlog; #24)*
 - **Natural-language input**: parse free-form requests ("the live version of X
   from 2019") with an LLM to drive resolution and disambiguation, collapsing the
   manual pick-a-match flow into a single message.

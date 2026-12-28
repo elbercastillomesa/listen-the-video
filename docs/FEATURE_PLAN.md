@@ -546,10 +546,12 @@ deployments.
 ## Next round (backlog)
 
 A second round, prompted by **`yt-dlp` breakage on the ODROID** (extraction rots
-when YouTube changes) and by multi-user growth. These seven workstreams are
-tracked as GitHub issues; this section is the design sketch behind them. None is
-scheduled yet, and each keeps the same rules as above: optional settings with
-safe defaults, `app/core` stays Telegram-free, and everything ships with tests.
+when YouTube changes) and by multi-user growth, plus two earlier ideas revived
+from the first round (**#22** album/playlist batch mode and the ranking half of
+**#24**). These nine workstreams are tracked as GitHub issues; this section is the
+design sketch behind them. None is scheduled yet, and each keeps the same rules as
+above: optional settings with safe defaults, `app/core` stays Telegram-free, and
+everything ships with tests.
 
 ### Auto-update yt-dlp
 
@@ -594,6 +596,34 @@ timeout. Front-ends can be dead; never depend on them.
 **Tests.** `tests/test_youtube.py` (chain order, each step mocked, final error
 surfaced when all fail).
 
+### Album / playlist batch mode
+
+**Goal.** Turn a Spotify album or playlist link into several tracks in one request
+(**#22**).
+
+**Design.**
+- Detect Spotify album/playlist URLs (the resolver regex already matches them) and
+  enumerate the tracks through the album/playlist endpoints instead of building a
+  single track.
+- Reuse the existing queue: one job per track, serialized per user, so progress
+  reporting and `/cancel` keep working.
+- Delivery: a ZIP when the tracks came from one request (respecting the 50 MB
+  Telegram cap per file) or sequential replies when the set is large — configurable.
+- Reject over-long playlists *before* starting (see "Limits and abuse protection"
+  in the README).
+
+**Config (new).** `BATCH_MODE` (`true`), `BATCH_MAX_TRACKS` (`25`),
+`BATCH_DELIVERY` (`zip`).
+
+**Edge cases / risks.** A batch multiplies YouTube/`ffmpeg` load and the rate
+limit — cap the track count, stream the ZIP, and clean up partial files on
+failure. Deezer stays the source of truth for the track list, matching the
+existing metadata path.
+
+**Tests.** `tests/test_resolver.py` (album/playlist parsing) and
+`tests/test_pipeline.py` (batch orchestration, cap enforcement, ZIP assembly),
+with the network mocked.
+
 ### `/status` command
 
 **Goal.** One command to answer "is it healthy and what version is it running?".
@@ -628,6 +658,29 @@ values.
 
 **Tests.** Extend `tests/test_handlers.py` (preference round-trip, the pipeline
 uses the override).
+
+It also answers the per-user quality/format half of **#24** (MP3 320/128, FLAC or
+M4A); the "prefer official audio" ranking is separate, below.
+
+### Better candidate ranking
+
+**Goal.** Make the top search result more often the right one (the ranking half of
+**#24**).
+
+**Design.**
+- Score YouTube candidates by signals instead of order alone: channel hints
+  ("official audio", a `- Topic` channel), view count and duration proximity to the
+  metadata match.
+- Keep the weights as module constants and the existing picker as the final
+  fallback when scores tie.
+- Pairs with the small local model (below) for tie-breaking when it is enabled.
+
+**Config (new).** None (weights are module constants).
+
+**Edge cases / risks.** Heuristics can regress a good default — keep the previous
+ordering as a tie-breaker and make ranking strictly best-effort.
+
+**Tests.** `tests/test_youtube.py` (ranking order over fixture candidates).
 
 ### Admin and user roles
 
