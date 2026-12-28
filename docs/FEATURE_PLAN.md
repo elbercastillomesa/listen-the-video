@@ -547,11 +547,12 @@ deployments.
 
 A second round, prompted by **`yt-dlp` breakage on the ODROID** (extraction rots
 when YouTube changes) and by multi-user growth, plus two earlier ideas revived
-from the first round (**#22** album/playlist batch mode and the ranking half of
-**#24**). These nine workstreams are tracked as GitHub issues; this section is the
-design sketch behind them. None is scheduled yet, and each keeps the same rules as
-above: optional settings with safe defaults, `app/core` stays Telegram-free, and
-everything ships with tests.
+from the first round (**#22** album/playlist batch mode, still open, and **#24**
+selectable output quality + ranking, now implemented on `formats-and-ranking`).
+These nine workstreams are tracked as GitHub issues; this section is the design
+sketch behind them. The rest is not scheduled yet, and each keeps the same rules
+as above: optional settings with safe defaults, `app/core` stays Telegram-free,
+and everything ships with tests.
 
 ### Auto-update yt-dlp
 
@@ -659,10 +660,13 @@ values.
 **Tests.** Extend `tests/test_handlers.py` (preference round-trip, the pipeline
 uses the override).
 
-It also answers the per-user quality/format half of **#24** (MP3 320/128, FLAC or
-M4A); the "prefer official audio" ranking is separate, below.
+The per-user quality/format half of **#24** (MP3 320/128, FLAC or M4A) shipped
+separately as the `/format` command; `/settings` would later fold that toggle in
+alongside the filename template and the embed-lyrics switch.
 
 ### Better candidate ranking
+
+> **Status:** implemented (branch `formats-and-ranking`, issue **#24**).
 
 **Goal.** Make the top search result more often the right one (the ranking half of
 **#24**).

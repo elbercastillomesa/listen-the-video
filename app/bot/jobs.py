@@ -21,6 +21,7 @@ from yt_dlp.utils import DownloadError
 
 from app.config import Settings
 from app.core.converter import ConversionError
+from app.core.formats import AudioFormat
 from app.core.models import Candidate, Track
 from app.core.pipeline import BuiltTrack, build_mp3, cleanup
 from app.core.progress import Progress, Stage
@@ -31,8 +32,8 @@ logger = logging.getLogger(__name__)
 BOT_DATA_KEY = "job_runner"
 
 BUILD_FAILED_TEXT = "I could not prepare that track. Please try another match."
-SEND_FAILED_TEXT = "I could not send the MP3. Please try again."
-TOO_LARGE_TEXT = "That MP3 is {size:.1f} MB, over the {limit} MB Telegram limit."
+SEND_FAILED_TEXT = "I could not send the audio file. Please try again."
+TOO_LARGE_TEXT = "That audio file is {size:.1f} MB, over the {limit} MB Telegram limit."
 
 # Errors expected while building or sending. Anything else bubbles up to the
 # task's done callback, where it is logged rather than silently dropped.
@@ -48,7 +49,7 @@ _DELIVERY_ERRORS = (
 _STAGE_TEXT = {
     Stage.SEARCHING: "Searching YouTube",
     Stage.DOWNLOADING: "Downloading audio",
-    Stage.CONVERTING: "Converting to MP3",
+    Stage.CONVERTING: "Converting audio",
     Stage.TAGGING: "Writing metadata",
     Stage.SENDING: "Uploading to Telegram",
 }
@@ -81,10 +82,11 @@ class JobRunner:
         message: Message,
         track: Track,
         candidate: Candidate,
+        audio_format: AudioFormat | None = None,
     ) -> None:
         """Queue a build in the background and return immediately."""
         task = asyncio.get_running_loop().create_task(
-            self.run(user_id, status, message, track, candidate)
+            self.run(user_id, status, message, track, candidate, audio_format)
         )
         self._tasks.add(task)
         task.add_done_callback(self._on_done)
@@ -96,11 +98,12 @@ class JobRunner:
         message: Message,
         track: Track,
         candidate: Candidate,
+        audio_format: AudioFormat | None = None,
     ) -> None:
         """Wait for a slot, then build and deliver the track."""
         async with self._semaphore:
             async with self._user_lock(user_id):
-                await self._deliver(status, message, track, candidate)
+                await self._deliver(status, message, track, candidate, audio_format)
 
     def _user_lock(self, user_id: int) -> asyncio.Lock:
         lock = self._user_locks.get(user_id)
@@ -118,10 +121,15 @@ class JobRunner:
             logger.error("Build job crashed", exc_info=error)
 
     async def _deliver(
-        self, status: Message, message: Message, track: Track, candidate: Candidate
+        self,
+        status: Message,
+        message: Message,
+        track: Track,
+        candidate: Candidate,
+        audio_format: AudioFormat | None = None,
     ) -> None:
         try:
-            built = await self._build(track, candidate, status)
+            built = await self._build(track, candidate, status, audio_format)
         except _DELIVERY_ERRORS:
             logger.exception("Failed to build the MP3 for %s", candidate.url)
             await status.edit_text(BUILD_FAILED_TEXT)
@@ -154,7 +162,11 @@ class JobRunner:
             cleanup(built)
 
     async def _build(
-        self, track: Track, candidate: Candidate, status: Message
+        self,
+        track: Track,
+        candidate: Candidate,
+        status: Message,
+        audio_format: AudioFormat | None = None,
     ) -> BuiltTrack:
         """Run `build_mp3` in a thread, applying progress updates as they arrive."""
         loop = asyncio.get_running_loop()
@@ -167,7 +179,11 @@ class JobRunner:
         def work() -> BuiltTrack:
             try:
                 return build_mp3(
-                    track, candidate, self._settings, on_progress=report
+                    track,
+                    candidate,
+                    self._settings,
+                    on_progress=report,
+                    audio_format=audio_format,
                 )
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, _DONE)

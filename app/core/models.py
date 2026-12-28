@@ -32,3 +32,5 @@ class Candidate:
     url: str
     artist: str | None = None
     duration: int | None = None
+    channel: str | None = None
+    view_count: int | None = None

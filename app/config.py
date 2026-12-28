@@ -9,6 +9,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from app.core.formats import DEFAULT_FORMAT, AudioFormat, all_formats, parse
+
 load_dotenv()
 
 
@@ -49,6 +51,21 @@ def _get_optional_bool(name: str) -> bool | None:
     raise RuntimeError(
         f"{name} must be a boolean (true/false), got {raw!r}."
     )
+
+
+def _get_output_format() -> AudioFormat:
+    """Read the default output format from ``OUTPUT_FORMAT``."""
+    raw = os.getenv("OUTPUT_FORMAT", "").strip()
+    if not raw:
+        return DEFAULT_FORMAT
+
+    parsed = parse(raw)
+    if parsed is None:
+        options = ", ".join(fmt.value for fmt in all_formats())
+        raise RuntimeError(
+            f"OUTPUT_FORMAT must be one of {options}, got {raw!r}."
+        )
+    return parsed
 
 
 def _get_user_ids() -> frozenset[int] | None:
@@ -98,7 +115,7 @@ class Settings:
     allowed_user_ids: frozenset[int] | None
     allowed_usernames: frozenset[str] | None
     data_dir: Path
-    mp3_bitrate: str
+    output_format: AudioFormat
     max_upload_mb: int
     output_filename_template: str
     max_concurrent_jobs: int
@@ -174,7 +191,7 @@ def get_settings() -> Settings:
         allowed_user_ids=_get_user_ids(),
         allowed_usernames=_get_usernames(),
         data_dir=Path(os.getenv("DATA_DIR", "data")).expanduser(),
-        mp3_bitrate=os.getenv("MP3_BITRATE", "320k").strip() or "320k",
+        output_format=_get_output_format(),
         max_upload_mb=max_upload_mb or 50,
         # Empty value keeps the downloaded file's original name.
         output_filename_template=os.getenv(

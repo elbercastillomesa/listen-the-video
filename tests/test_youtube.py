@@ -98,6 +98,45 @@ class TestSearch:
 
         assert candidates[0].url == "https://www.youtube.com/watch?v=abc"
 
+    def test_reads_channel_and_view_count(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = {
+            "entries": [
+                {
+                    "id": "abc",
+                    "title": "Song",
+                    "channel": "Artist - Topic",
+                    "view_count": 12345,
+                }
+            ]
+        }
+        _patch_youtube(monkeypatch, result)
+
+        candidates = youtube.search("query")
+
+        assert candidates[0].channel == "Artist - Topic"
+        assert candidates[0].view_count == 12345
+
+    def test_ranks_the_official_result_first(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = {
+            "entries": [
+                {"id": "a", "title": "Song (cover)", "channel": "Random Uploader"},
+                {
+                    "id": "b",
+                    "title": "Song (Official Audio)",
+                    "channel": "Artist - Topic",
+                },
+            ]
+        }
+        _patch_youtube(monkeypatch, result)
+
+        candidates = youtube.search("query")
+
+        assert candidates[0].url == "https://www.youtube.com/watch?v=b"
+
 
 class TestDownloadAudio:
     def test_returns_downloaded_path(

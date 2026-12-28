@@ -27,10 +27,16 @@ def build_application() -> Application:
 
     application.add_handler(CommandHandler("start", handlers.start_command))
     application.add_handler(CommandHandler("help", handlers.help_command))
+    application.add_handler(CommandHandler("format", handlers.format_command))
     application.add_handler(CommandHandler("cancel", handlers.cancel_command))
     application.add_handler(CommandHandler("id", handlers.id_command))
     application.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND, handlers.handle_message)
+    )
+    # The format callback must be matched before the generic one: only the first
+    # matching handler runs, and "format:<value>" would otherwise be swallowed.
+    application.add_handler(
+        CallbackQueryHandler(handlers.format_callback, pattern=r"^format:")
     )
     application.add_handler(
         CallbackQueryHandler(handlers.handle_callback, pattern=r"^(pick:|more$|cancel$)")

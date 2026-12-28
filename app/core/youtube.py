@@ -15,6 +15,7 @@ import yt_dlp
 
 from app.core.models import Candidate, Track
 from app.core.progress import Progress, ProgressCallback, Stage
+from app.core.ranking import rank
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,7 @@ def search(query: str, limit: int = DEFAULT_SEARCH_LIMIT) -> list[Candidate]:
             candidates.append(candidate)
 
     logger.info("Search %r returned %d candidates.", query, len(candidates))
-    return candidates
+    return rank(candidates)
 
 
 def download_audio(
@@ -141,7 +142,19 @@ def _candidate_from_entry(entry: dict) -> Candidate | None:
         url=url,
         artist=entry.get("uploader") or entry.get("channel"),
         duration=int(duration) if duration is not None else None,
+        channel=entry.get("channel") or entry.get("uploader"),
+        view_count=_as_int(entry.get("view_count")),
     )
+
+
+def _as_int(value: object) -> int | None:
+    """Coerce a yt-dlp metadata value to an int, tolerating strings and None."""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _watch_url(video_id: str) -> str:

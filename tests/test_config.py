@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app import config
+from app.core import formats
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +25,7 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ALLOWED_USER_IDS", "42, 43")
     monkeypatch.setenv("ALLOWED_USERNAMES", "Alice, @Bob")
     monkeypatch.setenv("DATA_DIR", "/tmp/downloads")
-    monkeypatch.setenv("MP3_BITRATE", "192k")
+    monkeypatch.setenv("OUTPUT_FORMAT", "flac")
     monkeypatch.setenv("MAX_UPLOAD_MB", "20")
     monkeypatch.setenv("OUTPUT_FILENAME_TEMPLATE", "{title}")
     monkeypatch.setenv("MAX_CONCURRENT_JOBS", "4")
@@ -41,7 +42,7 @@ def test_loads_values_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.allowed_user_ids == frozenset({42, 43})
     assert settings.allowed_usernames == frozenset({"alice", "bob"})
     assert settings.data_dir == Path("/tmp/downloads")
-    assert settings.mp3_bitrate == "192k"
+    assert settings.output_format == formats.AudioFormat.FLAC
     assert settings.max_upload_mb == 20
     assert settings.output_filename_template == "{title}"
     assert settings.max_concurrent_jobs == 4
@@ -59,7 +60,7 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
     monkeypatch.delenv("ALLOWED_USERNAMES", raising=False)
     monkeypatch.delenv("DATA_DIR", raising=False)
-    monkeypatch.delenv("MP3_BITRATE", raising=False)
+    monkeypatch.delenv("OUTPUT_FORMAT", raising=False)
     monkeypatch.delenv("MAX_UPLOAD_MB", raising=False)
     monkeypatch.delenv("OUTPUT_FILENAME_TEMPLATE", raising=False)
     monkeypatch.delenv("MAX_CONCURRENT_JOBS", raising=False)
@@ -75,7 +76,7 @@ def test_applies_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.allowed_user_ids is None
     assert settings.allowed_usernames is None
     assert settings.data_dir == Path("data")
-    assert settings.mp3_bitrate == "320k"
+    assert settings.output_format == formats.DEFAULT_FORMAT
     assert settings.max_upload_mb == 50
     assert settings.output_filename_template == "{title} - {artist}"
     assert settings.max_concurrent_jobs == 2
@@ -92,6 +93,25 @@ def test_raises_when_token_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(RuntimeError, match="TELEGRAM_BOT_TOKEN"):
         config.get_settings()
+
+
+def test_raises_when_output_format_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("OUTPUT_FORMAT", "ogg")
+
+    with pytest.raises(RuntimeError, match="OUTPUT_FORMAT"):
+        config.get_settings()
+
+
+def test_accepts_a_legacy_bitrate_alias(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("OUTPUT_FORMAT", "320k")
+
+    settings = config.get_settings()
+
+    assert settings.output_format == formats.AudioFormat.MP3_320
 
 
 def test_raises_when_allowed_user_id_is_not_an_integer(
