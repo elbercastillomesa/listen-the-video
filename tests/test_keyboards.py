@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from app.bot import keyboards
+from app.core import formats
+from app.core.formats import AudioFormat
 from app.core.models import Candidate
 
 
@@ -94,3 +96,35 @@ class TestParseCallback:
 
     def test_returns_empty_for_pick_without_index(self) -> None:
         assert keyboards.parse_callback("pick:abc") == ("", None)
+
+
+class TestBuildFormatKeyboard:
+    def test_creates_one_button_per_format(self) -> None:
+        keyboard = keyboards.build_format_keyboard(AudioFormat.MP3_320)
+
+        assert len(keyboard.inline_keyboard) == len(formats.all_formats())
+        assert keyboard.inline_keyboard[0][0].callback_data == "format:mp3_320"
+        assert keyboard.inline_keyboard[2][0].callback_data == "format:flac"
+
+    def test_marks_the_current_format(self) -> None:
+        keyboard = keyboards.build_format_keyboard(AudioFormat.FLAC)
+
+        index = formats.all_formats().index(AudioFormat.FLAC)
+        button = keyboard.inline_keyboard[index][0]
+        assert button.text == f"✓ {formats.spec(AudioFormat.FLAC).label}"
+
+    def test_leaves_other_formats_unmarked(self) -> None:
+        keyboard = keyboards.build_format_keyboard(AudioFormat.FLAC)
+
+        assert not keyboard.inline_keyboard[0][0].text.startswith("✓")
+
+
+class TestParseFormatCallback:
+    def test_parses_the_format(self) -> None:
+        assert keyboards.parse_format_callback("format:flac") is AudioFormat.FLAC
+
+    def test_rejects_other_prefix(self) -> None:
+        assert keyboards.parse_format_callback("pick:0") is None
+
+    def test_rejects_an_unknown_format(self) -> None:
+        assert keyboards.parse_format_callback("format:ogg") is None

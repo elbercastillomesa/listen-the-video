@@ -14,8 +14,15 @@ from telegram.ext import ContextTypes
 from yt_dlp.utils import DownloadError
 
 from app.bot import jobs
-from app.bot.keyboards import build_candidates_keyboard, parse_callback
+from app.bot.keyboards import (
+    build_candidates_keyboard,
+    build_format_keyboard,
+    parse_callback,
+    parse_format_callback,
+)
 from app.config import Settings, get_settings
+from app.core import formats
+from app.core.formats import AudioFormat
 from app.core.models import Candidate, Source, Track
 from app.core.ratelimit import RateLimiter
 from app.core.resolver import resolve_input
@@ -30,12 +37,13 @@ _SEARCH_ERRORS = (DownloadError, RuntimeError)
 
 _SELECTION_KEY = "selection"
 _RATE_LIMITER_KEY = "rate_limiter"
+_FORMAT_KEY = "output_format"
 
 WELCOME_TEXT = (
     "Hi! I'm listen-the-video.\n\n"
     "Send me a song name or a YouTube/Spotify link. A YouTube link downloads "
     "that exact video directly; for a name or a Spotify link I search YouTube "
-    "and show you the matches. Either way you get back the MP3 with its "
+    "and show you the matches. Either way you get back the audio file with its "
     "metadata attached.\n\n"
     "Use /help to see the available commands."
 )
@@ -47,10 +55,11 @@ HELP_TEXT = (
     "- Or send a Spotify link (used as a metadata reference)\n\n"
     "For a song name or a Spotify link I search YouTube and show the matches; "
     "pick one with the buttons under my reply and I'll download, convert and "
-    "tag the MP3 for you.\n\n"
+    "tag the file for you.\n\n"
     "Commands:\n"
     "/start - show the welcome message\n"
     "/help - show this help\n"
+    "/format - choose the output format (MP3/FLAC/M4A)\n"
     "/cancel - drop the current list of matches\n"
     "/id - show your Telegram id and username\n\n"
     "Note: the public Telegram Bot API caps uploads at 50 MB."
@@ -69,11 +78,12 @@ EXPIRED_SELECTION_TEXT = (
     "That selection is no longer available. Send the song again for a fresh list."
 )
 SELECTION_CANCELLED_TEXT = "Cleared. Send a song when you want to try again."
-PREPARING_TEXT = "Downloading, converting and tagging the MP3..."
+PREPARING_TEXT = "Downloading, converting and tagging the audio file..."
 RATE_LIMITED_TEXT = (
     "You've reached the request limit for now. Please wait a bit before "
     "sending another track."
 )
+FORMAT_SET_TEXT = "Output format set to {label}. Send a song to try it."
 
 
 def _is_authorized(update: Update, settings: Settings) -> bool:
@@ -195,6 +205,50 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await update.message.reply_text(SELECTION_CANCELLED_TEXT)
 
 
+def _format_prompt(current: AudioFormat) -> str:
+    """Build the message shown above the format buttons."""
+    return (
+        "Choose the output format for the tracks you build.\n\n"
+        f"Current: {formats.spec(current).label}"
+    )
+
+
+async def format_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the /format command: show the output-format buttons."""
+    settings = get_settings()
+    if not _is_authorized(update, settings):
+        await update.message.reply_text(PRIVATE_BOT_TEXT)
+        return
+
+    current = _user_format(context, settings)
+    await update.message.reply_text(
+        _format_prompt(current), reply_markup=build_format_keyboard(current)
+    )
+
+
+async def format_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle a format button press: remember the choice for this user."""
+    query = update.callback_query
+    if query is None:
+        return
+
+    await query.answer()
+
+    settings = get_settings()
+    if not _is_authorized(update, settings):
+        await query.message.reply_text(PRIVATE_BOT_TEXT)
+        return
+
+    chosen = parse_format_callback(query.data or "")
+    if chosen is None:
+        return
+
+    context.user_data[_FORMAT_KEY] = chosen
+    await query.edit_message_text(
+        FORMAT_SET_TEXT.format(label=formats.spec(chosen).label)
+    )
+
+
 def _format_candidates_prompt(track: Track, candidates: list[Candidate]) -> str:
     """Format the message shown above the candidate buttons."""
     count = len(candidates)
@@ -262,10 +316,16 @@ async def _start_direct_build(
     update: Update, context: ContextTypes.DEFAULT_TYPE, track: Track, url: str
 ) -> None:
     """Queue a build straight from a YouTube link, skipping the picker."""
+    settings = get_settings()
     candidate = Candidate(title=track.title, url=url, artist=track.artist)
     status = await update.message.reply_text(PREPARING_TEXT)
-    _get_runner(context, get_settings()).spawn(
-        update.effective_user.id, status, update.message, track, candidate
+    _get_runner(context, settings).spawn(
+        update.effective_user.id,
+        status,
+        update.message,
+        track,
+        candidate,
+        audio_format=_user_format(context, settings),
     )
 
 
@@ -313,7 +373,12 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.edit_message_text(f"Selected: {candidate.title}")
     status = await query.message.reply_text(PREPARING_TEXT)
     _get_runner(context, settings).spawn(
-        update.effective_user.id, status, query.message, selection.track, candidate
+        update.effective_user.id,
+        status,
+        query.message,
+        selection.track,
+        candidate,
+        audio_format=_user_format(context, settings),
     )
 
 
@@ -364,6 +429,11 @@ def _get_runner(context: ContextTypes.DEFAULT_TYPE, settings: Settings) -> jobs.
         runner = jobs.JobRunner(settings)
         context.bot_data[jobs.BOT_DATA_KEY] = runner
     return runner
+
+
+def _user_format(context: ContextTypes.DEFAULT_TYPE, settings: Settings) -> AudioFormat:
+    """The format a user's next build uses: their choice, else the default."""
+    return (context.user_data or {}).get(_FORMAT_KEY) or settings.output_format
 
 
 def _get_limiter(

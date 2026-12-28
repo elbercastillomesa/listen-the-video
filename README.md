@@ -1,6 +1,6 @@
 # listen-the-video
 
-Telegram bot that takes a **song name** or a **YouTube/Spotify link**, searches for the track on YouTube, downloads the audio as a **high-quality MP3 (320 kbps)**, attaches **metadata** (album, artist/band, date, cover art, genre, etc.), and returns the final file as a reply in the chat.
+Telegram bot that takes a **song name** or a **YouTube/Spotify link**, searches for the track on YouTube, downloads the audio in a **selectable format (MP3 320/128 kbps, FLAC or M4A)**, attaches **metadata** (album, artist/band, date, cover art, genre, etc.), and returns the final file as a reply in the chat.
 
 > **Experimental, personal-use** project. Not intended for commercial use.
 
@@ -29,13 +29,17 @@ Intended flow:
    inverted ("Title - Artist"), it is corrected against MusicBrainz and Deezer
    before the metadata lookup.
 3. If the input is ambiguous, the bot **shows options** for the user to pick from.
-4. It searches for and downloads the best available audio on YouTube (`yt-dlp`).
-5. It converts the audio to **MP3 320 kbps** (`ffmpeg`).
+4. It searches for and downloads the best available audio on YouTube (`yt-dlp`),
+   ranking the matches so official uploads ("Artist - Topic" channels, "Official
+   Audio" titles) and popular videos tend to come first.
+5. It converts the audio to your **chosen format** — MP3 320/128 kbps, FLAC, or
+   M4A (`ffmpeg`).
 6. It fetches metadata and cover art (MusicBrainz, Cover Art Archive, Deezer).
-7. It writes ID3 tags — title, artist, album artist, track/disc number, album,
+7. It writes the container's native tags — ID3 for MP3, Vorbis comments for FLAC,
+   MP4 atoms for M4A — title, artist, album artist, track/disc number, album,
    composer, ISRC, year and genre — embeds the cover art and, when available,
    embeds plain lyrics from LRCLIB (`mutagen`).
-8. It sends the MP3 back to the user in the Telegram chat.
+8. It sends the audio file back to the user in the Telegram chat.
 
 While a track is being prepared, a status message reports the current stage
 (downloading, converting, tagging, uploading). Builds are queued: a global cap
@@ -43,8 +47,9 @@ bounds how many run at once and a user's own jobs run one after another.
 
 A list of matches stays usable for `SELECTION_TTL_MINUTES` (default 10). The
 buttons under it let you **show more** results or **cancel** the list, and the
-`/cancel` command clears it from anywhere. Lyrics are fetched unless
-`ENABLE_LYRICS` is set to `false`.
+`/cancel` command clears it from anywhere. The `/format` command opens buttons to
+pick the output format for your next builds; the default is `OUTPUT_FORMAT`.
+Lyrics are fetched unless `ENABLE_LYRICS` is set to `false`.
 
 ## Status
 
@@ -163,14 +168,16 @@ suite is deterministic and runs offline.
 | `tests/test_ratelimit.py` | Per-user sliding-window rate limiter. |
 | `tests/test_resolver.py` | Input detection and track resolution for plain text, YouTube, and Spotify. |
 | `tests/test_matching.py` | Fuzzy artist/title identity resolution, including inverted input. |
-| `tests/test_youtube.py` | YouTube search and audio download (yt-dlp mocked). |
-| `tests/test_converter.py` | MP3 conversion with ffmpeg (subprocess mocked). |
+| `tests/test_formats.py` | The output-format catalogue (ffmpeg args, extensions, labels) and token parsing. |
+| `tests/test_ranking.py` | Candidate ranking by topic channel, official title and view count. |
+| `tests/test_youtube.py` | YouTube search (incl. ranking and channel/view metadata) and audio download (yt-dlp mocked). |
+| `tests/test_converter.py` | Audio conversion to each format with ffmpeg (subprocess mocked). |
 | `tests/test_metadata.py` | Metadata lookup across MusicBrainz and Deezer (both mocked), incl. track numbering, album artist, composer, ISRC and LRCLIB lyrics. |
-| `tests/test_tagger.py` | ID3 tagging (incl. `TRCK`/`TPOS`/`TPE2`/`TCOM`/`TSRC`/`USLT` and genre normalization) and cover art embedding with mutagen. |
-| `tests/test_keyboards.py` | Candidate buttons, the Show more/Cancel actions, and callback parsing. |
+| `tests/test_tagger.py` | Tagging each container (ID3 for MP3, Vorbis for FLAC, MP4 atoms for M4A), incl. `TRCK`/`TPOS`/`TPE2`/`TCOM`/`TSRC`/`USLT`, genre normalization and cover art. |
+| `tests/test_keyboards.py` | Candidate buttons, the Show more/Cancel actions, the format buttons, and callback parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
-| `tests/test_handlers.py` | Commands (incl. `/cancel`), search, the YouTube-link fast path, result selection, selection TTL, "Show more", job dispatch, authorization, and the error handler. |
+| `tests/test_handlers.py` | Commands (incl. `/cancel` and `/format`), search, the YouTube-link fast path, result selection, selection TTL, "Show more", job dispatch, authorization, and the error handler. |
 
 ```bash
 pip install -r requirements-dev.txt
@@ -191,21 +198,19 @@ docker run --rm -v "$PWD:/src" -w /src listen-the-video:latest \
 Ideas not yet scheduled. The first round (caching, job queue, selection state,
 richer tags, filename scheme, health/status) is implemented, and a second round —
 auto-updating `yt-dlp`, download fallbacks, album/playlist batch mode, `/status`,
-`/settings`, better candidate ranking, admin/user roles, an admin Streamlit
-dashboard and an optional small local model — is sketched in the "Next round
-(backlog)" section of [docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md), one workstream
-per GitHub issue.
+`/settings`, admin/user roles, an admin Streamlit dashboard and an optional small
+local model — is sketched in the "Next round (backlog)" section of
+[docs/FEATURE_PLAN.md](docs/FEATURE_PLAN.md), one workstream per GitHub issue.
 
 ### Features
 
 - **Album / playlist batch mode**: given a Spotify album or playlist link, resolve
   every track and deliver them as a ZIP (or sequentially), respecting the 50 MB
   Telegram upload cap per file. *(scheduled — see the backlog; #22)*
-- **Selectable output quality and formats**: choose the bitrate and container at
-  request time (MP3 320/128, FLAC, M4A), and rank YouTube candidates by
+- **Selectable output quality and formats**: pick the container and bitrate with
+  `/format` (MP3 320/128, FLAC, M4A), and rank YouTube candidates by
   "official audio / highest views" so the top match is more often correct.
-  *(scheduled — the per-user quality/format part is covered by `/settings` and the
-  ranking by "Better candidate ranking" in the backlog; #24)*
+  *(implemented; #24)*
 - **Natural-language input**: parse free-form requests ("the live version of X
   from 2019") with an LLM to drive resolution and disambiguation, collapsing the
   manual pick-a-match flow into a single message.

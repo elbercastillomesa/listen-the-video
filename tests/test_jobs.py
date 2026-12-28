@@ -51,7 +51,7 @@ def _patch_build(
 ) -> None:
     """Replace build_mp3 with a fake that reports progress then returns `built`."""
 
-    def fake_build(track, candidate, settings, on_progress=None):
+    def fake_build(track, candidate, settings, on_progress=None, audio_format=None):
         for progress in progresses:
             if on_progress is not None:
                 on_progress(progress)
@@ -66,7 +66,7 @@ def _patch_deliver(
     """Replace the delivery step with one that records concurrency."""
     state = {"active": 0, "peak": 0, "calls": 0}
 
-    async def fake_deliver(self, status, message, track, candidate):
+    async def fake_deliver(self, status, message, track, candidate, audio_format=None):
         state["calls"] += 1
         state["active"] += 1
         state["peak"] = max(state["peak"], state["active"])
@@ -83,7 +83,7 @@ def _texts(message: MagicMock) -> list[str]:
 
 class TestRenderProgress:
     def test_includes_the_stage(self) -> None:
-        assert jobs.render_progress(Progress(Stage.CONVERTING)) == "Converting to MP3..."
+        assert jobs.render_progress(Progress(Stage.CONVERTING)) == "Converting audio..."
 
     def test_appends_the_detail(self) -> None:
         assert (
@@ -116,7 +116,7 @@ class TestDeliver:
 
         assert _texts(message) == [
             "Downloading audio...",
-            "Converting to MP3...",
+            "Converting audio...",
             "Writing metadata...",
             "Uploading to Telegram...",
         ]
@@ -162,7 +162,7 @@ class TestDeliver:
         monkeypatch: pytest.MonkeyPatch,
         make_settings: Callable[..., Settings],
     ) -> None:
-        def _fail(track, candidate, settings, on_progress=None):
+        def _fail(track, candidate, settings, on_progress=None, audio_format=None):
             raise ConversionError("ffmpeg failed")
 
         monkeypatch.setattr(jobs, "build_mp3", _fail)
@@ -256,7 +256,7 @@ class TestDeliver:
 
         assert _texts(message) == [
             "Downloading audio... 10%",
-            "Converting to MP3...",
+            "Converting audio...",
             "Uploading to Telegram...",
         ]
 
@@ -321,7 +321,7 @@ class TestSpawn:
         make_settings: Callable[..., Settings],
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        async def _boom(self, status, message, track, candidate) -> None:
+        async def _boom(self, status, message, track, candidate, audio_format=None) -> None:
             raise ValueError("kaboom")
 
         monkeypatch.setattr(jobs.JobRunner, "_deliver", _boom)

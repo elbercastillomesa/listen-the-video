@@ -8,6 +8,7 @@ from typing import Callable
 import pytest
 
 from app.config import Settings
+from app.core import formats
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def make_settings() -> Callable[..., Settings]:
             "allowed_user_ids": None,
             "allowed_usernames": None,
             "data_dir": Path("data"),
-            "mp3_bitrate": "320k",
+            "output_format": formats.DEFAULT_FORMAT,
             "max_upload_mb": 50,
             "output_filename_template": "{artist} - {title}",
             "max_concurrent_jobs": 2,

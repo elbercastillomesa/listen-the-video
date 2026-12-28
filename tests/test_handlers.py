@@ -11,6 +11,8 @@ from yt_dlp.utils import DownloadError
 
 from app.bot import handlers, jobs
 from app.config import Settings
+from app.core import formats
+from app.core.formats import AudioFormat
 from app.core.models import Candidate, Source, Track
 
 
@@ -285,6 +287,128 @@ class TestCommands:
         update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
 
 
+class TestFormatCommand:
+    def test_shows_a_button_per_format(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        update = _make_update()
+
+        asyncio.run(handlers.format_command(update, _make_context()))
+
+        (message,) = update.message.reply_text.await_args.args
+        assert formats.spec(AudioFormat.MP3_320).label in message
+        keyboard = update.message.reply_text.await_args.kwargs["reply_markup"]
+        assert len(keyboard.inline_keyboard) == len(formats.all_formats())
+
+    def test_marks_the_configured_default(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(output_format=AudioFormat.M4A),
+        )
+        update = _make_update()
+
+        asyncio.run(handlers.format_command(update, _make_context()))
+
+        (message,) = update.message.reply_text.await_args.args
+        assert formats.spec(AudioFormat.M4A).label in message
+
+    def test_blocks_unauthorized_user(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers, "get_settings", lambda: make_settings(allowed_user_ids=frozenset({7}))
+        )
+        update = _make_update(user_id=8)
+
+        asyncio.run(handlers.format_command(update, _make_context()))
+
+        update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
+
+
+class TestFormatCallback:
+    def test_stores_the_choice_for_the_user(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        context = _make_context()
+        update = _make_callback_update("format:flac")
+
+        asyncio.run(handlers.format_callback(update, context))
+
+        assert handlers._user_format(context, make_settings()) is AudioFormat.FLAC
+        expected = handlers.FORMAT_SET_TEXT.format(
+            label=formats.spec(AudioFormat.FLAC).label
+        )
+        update.callback_query.edit_message_text.assert_awaited_once_with(expected)
+
+    def test_answers_the_callback_query(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        update = _make_callback_update("format:mp3_128")
+
+        asyncio.run(handlers.format_callback(update, _make_context()))
+
+        update.callback_query.answer.assert_awaited_once()
+
+    def test_ignores_an_unknown_format(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        context = _make_context()
+        update = _make_callback_update("format:ogg")
+
+        asyncio.run(handlers.format_callback(update, context))
+
+        assert handlers._FORMAT_KEY not in context.user_data
+        update.callback_query.edit_message_text.assert_not_awaited()
+
+    def test_blocks_unauthorized_user(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers, "get_settings", lambda: make_settings(allowed_user_ids=frozenset({7}))
+        )
+        context = _make_context()
+        update = _make_callback_update("format:flac")
+        update.effective_user.id = 8
+
+        asyncio.run(handlers.format_callback(update, context))
+
+        update.callback_query.message.reply_text.assert_awaited_once_with(
+            handlers.PRIVATE_BOT_TEXT
+        )
+        assert handlers._FORMAT_KEY not in context.user_data
+
+    def test_ignores_missing_callback_query(self) -> None:
+        update = MagicMock()
+        update.callback_query = None
+
+        asyncio.run(handlers.format_callback(update, _make_context()))
+
+
+class TestUserFormat:
+    def test_defaults_to_the_setting(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(output_format=AudioFormat.FLAC)
+
+        assert handlers._user_format(_make_context(), settings) is AudioFormat.FLAC
+
+    def test_prefers_the_user_choice(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(output_format=AudioFormat.MP3_320)
+        context = _make_context()
+        context.user_data[handlers._FORMAT_KEY] = AudioFormat.M4A
+
+        assert handlers._user_format(context, settings) is AudioFormat.M4A
+
+
 class TestHandleMessage:
     def test_offers_candidates_as_buttons(
         self, monkeypatch, make_settings: Callable[..., Settings]
@@ -420,6 +544,27 @@ class TestHandleMessage:
         assert candidate.title == "Instant Crush"
         assert candidate.artist == "Daft Punk"
 
+    def test_direct_build_uses_the_users_format(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        track = Track(
+            title="Instant Crush",
+            artist="Daft Punk",
+            source=Source.YOUTUBE,
+            source_url="https://www.youtube.com/watch?v=u1",
+        )
+        runner = _make_runner()
+        context = _make_context()
+        context.bot_data[jobs.BOT_DATA_KEY] = runner
+        context.user_data[handlers._FORMAT_KEY] = AudioFormat.M4A
+        monkeypatch.setattr(handlers, "resolve_input", lambda text: track)
+        update = _make_update(text="https://www.youtube.com/watch?v=u1")
+
+        asyncio.run(handlers.handle_message(update, context))
+
+        assert runner.spawn.call_args.kwargs["audio_format"] is AudioFormat.M4A
+
     def test_spotify_link_still_searches_and_offers_candidates(
         self, monkeypatch, make_settings: Callable[..., Settings]
     ) -> None:
@@ -486,6 +631,21 @@ class TestHandleCallback:
         assert message is update.callback_query.message
         assert track == context.user_data["selection"].track
         assert candidate.url == "u1"
+
+    def test_queues_with_the_users_format(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(handlers, "get_settings", lambda: make_settings())
+        runner = _make_runner()
+        context = _make_context()
+        context.bot_data[jobs.BOT_DATA_KEY] = runner
+        context.user_data[handlers._FORMAT_KEY] = AudioFormat.FLAC
+        _with_selection(context, [Candidate(title="First", url="u1")])
+        update = _make_callback_update("pick:0")
+
+        asyncio.run(handlers.handle_callback(update, context))
+
+        assert runner.spawn.call_args.kwargs["audio_format"] is AudioFormat.FLAC
 
     def test_answers_the_callback_query(
         self, monkeypatch, make_settings: Callable[..., Settings]

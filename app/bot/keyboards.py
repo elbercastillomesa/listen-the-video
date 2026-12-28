@@ -1,4 +1,4 @@
-"""Inline keyboards used to present search results."""
+"""Inline keyboards used to present search results and settings."""
 
 from __future__ import annotations
 
@@ -6,11 +6,14 @@ from collections.abc import Sequence
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from app.core import formats
+from app.core.formats import AudioFormat
 from app.core.models import Candidate
 
 CALLBACK_PICK_PREFIX = "pick:"
 CALLBACK_MORE = "more"
 CALLBACK_CANCEL = "cancel"
+CALLBACK_FORMAT_PREFIX = "format:"
 
 # Telegram truncates very long button labels, so shorten them ourselves.
 _MAX_LABEL_LENGTH = 60
@@ -33,6 +36,32 @@ def build_candidates_keyboard(candidates: Sequence[Candidate]) -> InlineKeyboard
         ]
     )
     return InlineKeyboardMarkup(rows)
+
+
+def build_format_keyboard(current: AudioFormat) -> InlineKeyboardMarkup:
+    """Build one button per output format, marking the current choice."""
+    rows = [
+        [
+            InlineKeyboardButton(
+                _format_label(fmt, current),
+                callback_data=f"{CALLBACK_FORMAT_PREFIX}{fmt.value}",
+            )
+        ]
+        for fmt in formats.all_formats()
+    ]
+    return InlineKeyboardMarkup(rows)
+
+
+def parse_format_callback(data: str) -> AudioFormat | None:
+    """Return the format carried by a ``format:<value>`` callback, or None."""
+    if not data.startswith(CALLBACK_FORMAT_PREFIX):
+        return None
+    return formats.parse(data[len(CALLBACK_FORMAT_PREFIX) :])
+
+
+def _format_label(fmt: AudioFormat, current: AudioFormat) -> str:
+    label = formats.spec(fmt).label
+    return f"✓ {label}" if fmt is current else label
 
 
 def parse_pick_callback(data: str) -> int | None:
