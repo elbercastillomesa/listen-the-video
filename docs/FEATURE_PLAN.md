@@ -684,6 +684,8 @@ ordering as a tie-breaker and make ranking strictly best-effort.
 
 ### Admin and user roles
 
+> **Status:** implemented (branch `admin-roles`, issue **#46**).
+
 **Goal.** Distinguish the owner from regular users so sensitive commands and
 views are owner-only.
 
@@ -693,6 +695,9 @@ views are owner-only.
 - An `@admin_only` guard (mirroring `_is_authorized`) gates admin commands:
   `/reload`, `/status` details and the dashboard link.
 - Roles only *add* owner powers; regular users keep the current feature set.
+- The guard's first consumer is the owner-only `/users` command (lists the
+  configured admins and allow-lists); `/reload`, `/status` details and the
+  dashboard link reuse the same decorator as they land.
 
 **Config (new).** `ADMIN_USER_IDS` (empty → the allow-listed user is admin).
 

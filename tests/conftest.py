@@ -19,6 +19,7 @@ def make_settings() -> Callable[..., Settings]:
             "telegram_bot_token": "test-token",
             "allowed_user_ids": None,
             "allowed_usernames": None,
+            "admin_user_ids": None,
             "data_dir": Path("data"),
             "mp3_bitrate": "320k",
             "max_upload_mb": 50,

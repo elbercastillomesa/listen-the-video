@@ -198,6 +198,53 @@ class TestIsAuthorized:
         assert handlers._is_authorized(update, settings) is True
 
 
+class TestIsAdmin:
+    def test_listed_id_is_admin(self, make_settings: Callable[..., Settings]) -> None:
+        settings = make_settings(admin_user_ids=frozenset({7}))
+        update = MagicMock()
+        update.effective_user.id = 7
+
+        assert handlers._is_admin(update, settings) is True
+
+    def test_unlisted_id_is_not_admin(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(
+            allowed_user_ids=frozenset({7, 8}), admin_user_ids=frozenset({7})
+        )
+        update = MagicMock()
+        update.effective_user.id = 8
+
+        assert handlers._is_admin(update, settings) is False
+
+    def test_empty_admin_list_promotes_the_allow_listed_user(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_user_ids=frozenset({7}), admin_user_ids=None)
+        update = MagicMock()
+        update.effective_user.id = 7
+
+        assert handlers._is_admin(update, settings) is True
+
+    def test_empty_admin_list_does_not_promote_other_users(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(allowed_user_ids=frozenset({7}), admin_user_ids=None)
+        update = MagicMock()
+        update.effective_user.id = 8
+
+        assert handlers._is_admin(update, settings) is False
+
+    def test_missing_user_is_not_admin(
+        self, make_settings: Callable[..., Settings]
+    ) -> None:
+        settings = make_settings(admin_user_ids=frozenset({7}))
+        update = MagicMock()
+        update.effective_user = None
+
+        assert handlers._is_admin(update, settings) is False
+
+
 class TestCommands:
     def test_start_sends_welcome(
         self, monkeypatch, make_settings: Callable[..., Settings]
@@ -282,6 +329,157 @@ class TestCommands:
 
         asyncio.run(handlers.cancel_command(update, _make_context()))
 
+        update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
+
+
+class TestUsersCommand:
+    def test_admin_sees_the_access_configuration(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(
+                allowed_user_ids=frozenset({7}),
+                allowed_usernames=frozenset({"alice"}),
+                admin_user_ids=frozenset({7}),
+            ),
+        )
+        update = _make_update(user_id=7)
+
+        asyncio.run(handlers.users_command(update, _make_context()))
+
+        (message,) = update.message.reply_text.await_args.args
+        assert "Access configuration:" in message
+        assert "7" in message
+        assert "@alice" in message
+
+    def test_owner_fallback_when_admin_list_is_empty(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(
+                allowed_user_ids=frozenset({7}), admin_user_ids=None
+            ),
+        )
+        update = _make_update(user_id=7)
+
+        asyncio.run(handlers.users_command(update, _make_context()))
+
+        (message,) = update.message.reply_text.await_args.args
+        assert "(the allow-listed user)" in message
+
+    def test_refuses_an_authorized_non_admin(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(
+                allowed_user_ids=frozenset({7, 8}), admin_user_ids=frozenset({7})
+            ),
+        )
+        update = _make_update(user_id=8)
+
+        asyncio.run(handlers.users_command(update, _make_context()))
+
+        update.message.reply_text.assert_awaited_once_with(handlers.ADMIN_ONLY_TEXT)
+
+    def test_refuses_an_unauthorized_user(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(
+                allowed_user_ids=frozenset({7}), admin_user_ids=frozenset({7})
+            ),
+        )
+        update = _make_update(user_id=8)
+
+        asyncio.run(handlers.users_command(update, _make_context()))
+
+        update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
+
+    def test_does_not_leak_the_bot_token(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(admin_user_ids=frozenset({1})),
+        )
+        update = _make_update(user_id=1)
+
+        asyncio.run(handlers.users_command(update, _make_context()))
+
+        (message,) = update.message.reply_text.await_args.args
+        assert "test-token" not in message
+
+
+class TestAdminOnly:
+    def test_runs_the_handler_for_an_admin(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(admin_user_ids=frozenset({7})),
+        )
+        calls: list[int] = []
+
+        @handlers.admin_only
+        async def handler(update, context) -> None:
+            calls.append(update.effective_user.id)
+
+        asyncio.run(handler(_make_update(user_id=7), _make_context()))
+
+        assert calls == [7]
+
+    def test_blocks_a_non_admin(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(
+                allowed_user_ids=frozenset({7, 8}), admin_user_ids=frozenset({7})
+            ),
+        )
+        calls: list[int] = []
+
+        @handlers.admin_only
+        async def handler(update, context) -> None:
+            calls.append(1)
+
+        update = _make_update(user_id=8)
+        asyncio.run(handler(update, _make_context()))
+
+        assert calls == []
+        update.message.reply_text.assert_awaited_once_with(handlers.ADMIN_ONLY_TEXT)
+
+    def test_blocks_an_unauthorized_user(
+        self, monkeypatch, make_settings: Callable[..., Settings]
+    ) -> None:
+        monkeypatch.setattr(
+            handlers,
+            "get_settings",
+            lambda: make_settings(
+                allowed_user_ids=frozenset({7}), admin_user_ids=frozenset({7})
+            ),
+        )
+        calls: list[int] = []
+
+        @handlers.admin_only
+        async def handler(update, context) -> None:
+            calls.append(1)
+
+        update = _make_update(user_id=8)
+        asyncio.run(handler(update, _make_context()))
+
+        assert calls == []
         update.message.reply_text.assert_awaited_once_with(handlers.PRIVATE_BOT_TEXT)
 
 

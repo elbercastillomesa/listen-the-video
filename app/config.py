@@ -90,6 +90,26 @@ def _get_usernames() -> frozenset[str] | None:
     return frozenset(names) or None
 
 
+def _get_admin_ids() -> frozenset[int] | None:
+    """Read the admin (owner) Telegram user ids from ``ADMIN_USER_IDS``.
+
+    Accepts a comma-separated list. An empty result means no explicit admin is
+    configured, in which case the allow-listed user is treated as the owner.
+    """
+    ids: set[int] = set()
+    for token in os.getenv("ADMIN_USER_IDS", "").replace(";", ",").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        try:
+            ids.add(int(token))
+        except ValueError as exc:
+            raise RuntimeError(
+                f"ADMIN_USER_IDS must be comma-separated integers, got {token!r}."
+            ) from exc
+    return frozenset(ids) or None
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings for the bot."""
@@ -97,6 +117,7 @@ class Settings:
     telegram_bot_token: str
     allowed_user_ids: frozenset[int] | None
     allowed_usernames: frozenset[str] | None
+    admin_user_ids: frozenset[int] | None
     data_dir: Path
     mp3_bitrate: str
     max_upload_mb: int
@@ -173,6 +194,7 @@ def get_settings() -> Settings:
         telegram_bot_token=token,
         allowed_user_ids=_get_user_ids(),
         allowed_usernames=_get_usernames(),
+        admin_user_ids=_get_admin_ids(),
         data_dir=Path(os.getenv("DATA_DIR", "data")).expanduser(),
         mp3_bitrate=os.getenv("MP3_BITRATE", "320k").strip() or "320k",
         max_upload_mb=max_upload_mb or 50,

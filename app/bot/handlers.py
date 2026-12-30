@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from requests import RequestException
@@ -52,7 +54,8 @@ HELP_TEXT = (
     "/start - show the welcome message\n"
     "/help - show this help\n"
     "/cancel - drop the current list of matches\n"
-    "/id - show your Telegram id and username\n\n"
+    "/id - show your Telegram id and username\n"
+    "/users - (owner only) show who can use the bot\n\n"
     "Note: the public Telegram Bot API caps uploads at 50 MB."
 )
 
@@ -60,6 +63,7 @@ PRIVATE_BOT_TEXT = (
     "Sorry, this bot is private. Send /id to see your Telegram id and "
     "username, then ask the owner to add you."
 )
+ADMIN_ONLY_TEXT = "Sorry, that command is only available to the bot owner."
 RESOLVE_FAILED_TEXT = (
     "I could not resolve that input. Try a song name or a YouTube/Spotify link."
 )
@@ -95,6 +99,47 @@ def _is_authorized(update: Update, settings: Settings) -> bool:
 
     username = (user.username or "").lstrip("@").lower()
     return bool(settings.allowed_usernames) and username in settings.allowed_usernames
+
+
+def _is_admin(update: Update, settings: Settings) -> bool:
+    """Return True if the sender is a bot admin (owner).
+
+    Admins are the ids listed in ``ADMIN_USER_IDS``. When that list is empty the
+    allow-listed user is treated as the owner, so a single-user setup needs no
+    extra configuration.
+    """
+    user = update.effective_user
+    if user is None:
+        return False
+    if settings.admin_user_ids:
+        return user.id in settings.admin_user_ids
+    return _is_authorized(update, settings)
+
+
+# Signature of a Telegram update handler, used to type the admin_only wrapper.
+_Handler = Callable[[Update, ContextTypes.DEFAULT_TYPE], Awaitable[None]]
+
+
+def admin_only(handler: _Handler) -> _Handler:
+    """Restrict a command handler to the bot owner.
+
+    Unauthorized senders get the private-bot notice; authorized non-admins get a
+    short refusal. Roles only *add* owner powers, so this never loosens the
+    existing allow-list check.
+    """
+
+    @functools.wraps(handler)
+    async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        settings = get_settings()
+        if not _is_authorized(update, settings):
+            await update.message.reply_text(PRIVATE_BOT_TEXT)
+            return
+        if not _is_admin(update, settings):
+            await update.message.reply_text(ADMIN_ONLY_TEXT)
+            return
+        await handler(update, context)
+
+    return wrapper
 
 
 @dataclass
@@ -193,6 +238,36 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     _clear_selection(context)
     await update.message.reply_text(SELECTION_CANCELLED_TEXT)
+
+
+def _format_access(settings: Settings) -> str:
+    """Describe the configured access lists for the owner."""
+
+    def ids(values: frozenset[int] | None) -> str:
+        return ", ".join(str(value) for value in sorted(values)) if values else "anyone"
+
+    def usernames(values: frozenset[str] | None) -> str:
+        return ", ".join(f"@{value}" for value in sorted(values)) if values else "anyone"
+
+    admins = (
+        ids(settings.admin_user_ids)
+        if settings.admin_user_ids
+        else "(the allow-listed user)"
+    )
+    return "\n".join(
+        [
+            "Access configuration:",
+            f"Admins: {admins}",
+            f"Allowed ids: {ids(settings.allowed_user_ids)}",
+            f"Allowed usernames: {usernames(settings.allowed_usernames)}",
+        ]
+    )
+
+
+@admin_only
+async def users_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle the /users command: show the access configuration (owner only)."""
+    await update.message.reply_text(_format_access(get_settings()))
 
 
 def _format_candidates_prompt(track: Track, candidates: list[Candidate]) -> str:

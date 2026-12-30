@@ -44,13 +44,15 @@ bounds how many run at once and a user's own jobs run one after another.
 A list of matches stays usable for `SELECTION_TTL_MINUTES` (default 10). The
 buttons under it let you **show more** results or **cancel** the list, and the
 `/cancel` command clears it from anywhere. Lyrics are fetched unless
-`ENABLE_LYRICS` is set to `false`.
+`ENABLE_LYRICS` is set to `false`. The owner can list who has access with the
+owner-only `/users` command.
 
 ## Status
 
 In development. It started as **personal use** (single user) and now supports
-**several users** through an allow-list plus per-user rate limiting. Planned
-follow-ups: song library, AI integration (natural-language parsing and
+**several users** through an allow-list plus per-user rate limiting, with the
+owner distinguished from regular users so sensitive commands stay owner-only.
+Planned follow-ups: song library, AI integration (natural-language parsing and
 disambiguation), and automatic transcription/tagging.
 
 ---
@@ -170,7 +172,7 @@ suite is deterministic and runs offline.
 | `tests/test_keyboards.py` | Candidate buttons, the Show more/Cancel actions, and callback parsing. |
 | `tests/test_pipeline.py` | Download, convert and tag pipeline plus work-dir cleanup and progress reporting. |
 | `tests/test_jobs.py` | Job runner: progress edits, per-user serialization, global concurrency cap, and delivery errors. |
-| `tests/test_handlers.py` | Commands (incl. `/cancel`), search, the YouTube-link fast path, result selection, selection TTL, "Show more", job dispatch, authorization, and the error handler. |
+| `tests/test_handlers.py` | Commands (incl. `/cancel` and the owner-only `/users`), search, the YouTube-link fast path, result selection, selection TTL, "Show more", job dispatch, authorization and admin roles, and the error handler. |
 
 ```bash
 pip install -r requirements-dev.txt
@@ -220,6 +222,10 @@ per GitHub issue.
   per-user sliding-window rate limit on builds (`RATE_LIMIT_MAX_JOBS` per
   `RATE_LIMIT_WINDOW_SECONDS`). Users without a public username can only be
   allowed by id; `/id` shows both. *(implemented)*
+- **Owner role**: mark the owner's Telegram id(s) with `ADMIN_USER_IDS` (empty →
+  the allow-listed user is treated as the owner) so admin-only commands are
+  restricted to them. The first one is the owner-only `/users`, which lists the
+  configured admins and allow-lists. *(implemented)*
 - **Handle binding and request/approval onboarding**: bind a username to its
   numeric id on first use so a later rename never locks anyone out, and let
   unknown users request access for the owner to approve — so nobody has to look
